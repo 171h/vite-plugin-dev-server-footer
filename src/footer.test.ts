@@ -319,6 +319,7 @@ describe('createTerminalFooter 固定区域生命周期', () => {
   })
 
   it('cI 或 NO_COLOR 环境下禁用绘制或颜色', () => {
+    vi.stubEnv('TERM', 'xterm-256color')
     vi.stubEnv('CI', 'true')
     try {
       const ciStdout = new FakeFooterOutput()
@@ -335,6 +336,7 @@ describe('createTerminalFooter 固定区域生命周期', () => {
     }
 
     vi.stubEnv('CI', '')
+    vi.stubEnv('TERM', 'xterm-256color')
     vi.stubEnv('NO_COLOR', '1')
     try {
       const noColorStdout = new FakeFooterOutput()

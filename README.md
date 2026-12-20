@@ -250,6 +250,7 @@ pnpm build
 pnpm check:package
 ```
 
+- 演练场：`pnpm playground` 会先构建插件，再启动 [`playground/`](./playground/README.md) 中的 Vue 3 + Vite 示例；可以观察底部状态栏、HMR 更新统计、窗口缩放与 Ctrl+C 清理。
 - 开发指南：[docs/development.md](./docs/development.md)
 - 发布与版本管理：[docs/releasing.md](./docs/releasing.md)
 - 贡献指南：[CONTRIBUTING.md](https://github.com/171h/vite-plugin-dev-server-footer/blob/main/CONTRIBUTING.md)

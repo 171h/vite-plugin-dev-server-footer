@@ -357,6 +357,7 @@ describe('开发服务器状态栏', () => {
     disabledServer.close()
     expect(disabled.writes).toHaveLength(0)
 
+    vi.stubEnv('TERM', 'xterm-256color')
     vi.stubEnv('CI', 'true')
     const ciStdout = new FakeFooterOutput()
     const ciServer = createFakeServer({ root: fixture.root })
@@ -366,6 +367,7 @@ describe('开发服务器状态栏', () => {
     vi.unstubAllEnvs()
 
     vi.stubEnv('CI', '')
+    vi.stubEnv('TERM', 'xterm-256color')
     vi.stubEnv('NO_COLOR', '1')
     const noColorStdout = new FakeFooterOutput({ rows: 24, columns: 120 })
     const noColorServer = createFakeServer({ root: fixture.root })

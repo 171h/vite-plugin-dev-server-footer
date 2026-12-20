@@ -30,6 +30,9 @@ pnpm check:package    # publint + attw（esm-only profile）
 | 命令 | 作用 |
 | --- | --- |
 | `pnpm dev` | tsdown watch 构建 |
+| `pnpm playground` | 构建插件并启动 Vue 3 演练场，见 [playground/README.md](../playground/README.md) |
+| `pnpm playground:build` | 构建插件与演练场的生产产物 |
+| `pnpm playground:preview` | 构建并启动演练场的 `vite preview` |
 | `pnpm test` | Vitest watch 模式 |
 | `pnpm test:coverage` | 运行测试并生成覆盖率（`coverage/`，被忽略） |
 | `pnpm lint:fix` | 自动修复 ESLint 问题 |
@@ -63,6 +66,10 @@ pnpm check:package    # publint + attw（esm-only profile）
 │  ├─ extract-release-notes.mjs # 从 CHANGELOG 提取 Release 正文
 │  ├─ install-git-hooks.mjs     # 安装 commit-msg 钩子
 │  └─ validate-commit-policy.mjs
+├─ playground/           # Vue 3 演练场（pnpm workspace 子包，不随 npm 包发布）
+│  ├─ src/               # 示例页面、交互计数器与可编辑的演示文案
+│  ├─ vite.config.ts     # 使用本地 vite-plugin-dev-server-footer
+│  └─ README.md          # 启动方式与观察项
 ├─ docs/                # 使用、API、开发、发布文档
 ├─ .github/workflows/   # ci.yml（Node/Vite 矩阵）与 release.yml
 ├─ dist/                # 构建产物（被忽略，发布时生成）
