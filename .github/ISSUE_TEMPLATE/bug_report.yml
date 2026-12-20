@@ -1,0 +1,45 @@
+name: 缺陷报告
+description: 报告插件在本地开发或预览服务器中的异常行为
+title: 'fix: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请先确认使用的是 npm 上的最新版本，并移除任何令牌、密钥、私有域名或完整本机路径。
+  - type: input
+    id: version
+    attributes:
+      label: 插件版本
+      placeholder: '例如 0.1.0'
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境
+      description: Vite 版本、Node 版本、操作系统与终端（如 Windows Terminal、VS Code 终端、iTerm2）
+      placeholder: 'Vite 8.4.4 / Node 24.18.0 / Windows 11 / Windows Terminal'
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: 最小 vite.config.ts
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤与实际输出
+      description: 请描述运行命令、实际看到的状态栏或错误输出，以及期望行为
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 已确认
+      options:
+        - label: 在真实交互式 TTY 中运行（非 CI、非重定向），且未设置 CI / TERM=dumb
+        - label: 已尝试禁用其它终端 UI 插件或自定义 logger 后复现

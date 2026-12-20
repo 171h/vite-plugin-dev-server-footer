@@ -1,0 +1,24 @@
+name: 功能建议
+description: 建议新的配置项、兼容范围或使用场景
+title: 'feat: '
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与问题
+      description: 说明你希望在什么 Vite 项目或终端环境中解决什么问题
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望行为或 API
+      description: 可以给出配置示例、期望输出或相关 Vite 版本
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 参与意愿
+      options:
+        - label: 我愿意提交 PR 实现该建议
+        - label: 我可以协助验证 Vite / 终端兼容性
