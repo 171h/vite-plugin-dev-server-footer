@@ -192,8 +192,12 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
     const color = resolveColor(true)
     const root = server.config.root
     const meta = readProjectMeta(root)
-    const name = options.name?.trim() || meta.name || 'Vite'
-    const version = options.version?.trim() || meta.version
+    const name = options.name !== undefined
+      ? options.name.trim() || 'Vite'
+      : meta.name || 'Vite'
+    const version = options.version !== undefined
+      ? options.version.trim()
+      : meta.version
     const state: RuntimeState = {
       phase: 'starting',
       mode: server.config.mode,

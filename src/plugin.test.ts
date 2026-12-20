@@ -199,6 +199,18 @@ describe('开发服务器状态栏', () => {
     asHooks(createPlugin(stdoutB)).configureServer?.(serverB)
     expect(stdoutB.output()).toContain('Vite · local dev')
     serverB.close()
+
+    const stdoutC = new FakeFooterOutput({ rows: 24, columns: 100 })
+    const serverC = createFakeServer({ root: fixtureA.root })
+    asHooks(devServerFooter({
+      stdout: stdoutC,
+      enabled: true,
+      color: false,
+      version: '',
+    })).configureServer?.(serverC)
+    expect(stdoutC.output()).toContain('fixture-app · local dev')
+    expect(stdoutC.output()).not.toContain('fixture-app 1.2.3')
+    serverC.close()
   })
 
   it('缺少 hot 通道时回退到 ws connection/close，并使用兼容的 handleHotUpdate 钩子', () => {
