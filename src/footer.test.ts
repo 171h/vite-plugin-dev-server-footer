@@ -219,8 +219,8 @@ describe('createTerminalFooter 固定区域生命周期', () => {
 
     stdout.clearOutput()
     footer.stop()
-    expect(stdout.output()).toContain(`${ESC}[20;1H${ESC}[J`)
-    expect(stdout.output()).toContain(`${ESC}[r`)
+    // 退出后光标应可见且停在原面板首行，不能再复位到屏幕顶部。
+    expect(stdout.output()).toBe(`${ESC}[r${ESC}[20;1H${ESC}[J${ESC}[?25h`)
     expect(footer.isActive()).toBe(false)
     expect(stdout.resizeListenerCount()).toBe(0)
   })
@@ -238,7 +238,7 @@ describe('createTerminalFooter 固定区域生命周期', () => {
 
     stdout.clearOutput()
     stdout.resize(30, 120)
-    expect(stdout.output()).toContain(`${ESC}[20;1H${ESC}[J`)
+    expect(stdout.output()).toContain(`${ESC}7${ESC}[r${ESC}[20;1H${ESC}[J${ESC}8`)
     expect(stdout.output()).toContain(`${ESC}[1;25r`)
     expect(stdout.output()).toContain(`${ESC}[26;1H${ESC}[2K  my-app`)
     expect(footer.isActive()).toBe(true)
@@ -278,7 +278,7 @@ describe('createTerminalFooter 固定区域生命周期', () => {
       // 终止路径绕过异步 stdout 队列，同步写入底层 fd。
       expect(stdout.output()).toBe('')
       const syncOutput = readFileSync(file, 'utf8')
-      expect(syncOutput).toContain(`${ESC}7${ESC}[20;1H${ESC}[J${ESC}8${ESC}[r`)
+      expect(syncOutput).toBe(`${ESC}[r${ESC}[20;1H${ESC}[J${ESC}[?25h`)
     }
     finally {
       closeSync(fd)

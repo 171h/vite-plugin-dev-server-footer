@@ -248,8 +248,12 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
       return
     active = false
     lastText = ''
-    // 清除状态栏并恢复默认滚动范围；保存/恢复光标以免打断日志写入位置。
-    const sequence = `${ESC}7${ESC}[${footerTop};1H${ESC}[J${ESC}8${ESC}[r`
+    // CSI r 会把光标移到左上角，因此先恢复滚动范围，再定位并擦除面板。
+    // 调整窗口时保留日志位置；退出时让 shell 从腾出的第一行开始写入。
+    const erase = `${ESC}[r${ESC}[${footerTop};1H${ESC}[J`
+    const sequence = running
+      ? `${ESC}7${erase}${ESC}8`
+      : `${erase}${ESC}[?25h`
     if (immediate)
       writeImmediate(sequence)
     else

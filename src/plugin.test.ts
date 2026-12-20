@@ -220,8 +220,7 @@ describe('开发服务器状态栏', () => {
     stdout.clearOutput()
     addedSignalHandler('SIGINT')?.()
     const output = stdout.output()
-    expect(output).toContain(`${ESC}7${ESC}[20;1H${ESC}[J${ESC}8${ESC}[r`)
-    expect(output).toContain(`${ESC}[r`)
+    expect(output).toBe(`${ESC}[r${ESC}[20;1H${ESC}[J${ESC}[?25h`)
     for (const signal of TERMINATION_SIGNALS)
       expect(process.listenerCount(signal)).toBe(listenersBefore.get(signal))
 
@@ -248,7 +247,7 @@ describe('开发服务器状态栏', () => {
 
       stdout.clearOutput()
       added?.()
-      expect(stdout.output()).toContain(`${ESC}7${ESC}[20;1H${ESC}[J${ESC}8${ESC}[r`)
+      expect(stdout.output()).toBe(`${ESC}[r${ESC}[20;1H${ESC}[J${ESC}[?25h`)
       expect(killSpy).not.toHaveBeenCalled()
       expect(process.listeners('SIGINT')).toContain(otherHandler)
       expect(process.listenerCount('SIGINT')).toBe(listenerCountBefore)
