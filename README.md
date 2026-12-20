@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/vite-plugin-dev-server-footer.svg)](https://www.npmjs.com/package/vite-plugin-dev-server-footer)
 [![CI](https://github.com/171h/vite-plugin-dev-server-footer/actions/workflows/ci.yml/badge.svg)](https://github.com/171h/vite-plugin-dev-server-footer/actions/workflows/ci.yml)
-[![license](https://img.shields.io/npm/l/vite-plugin-dev-server-footer.svg)](./LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 
 为 Vite 开发服务器与预览服务器提供 Nuxt 风格的**终端底部固定状态栏**：日志继续在上方滚动，最后 5 行始终显示当前开发地址、基本信息与代码热更新状态。
 
@@ -258,4 +258,6 @@ pnpm check:package
 
 ## License
 
-[MIT](./LICENSE) © 171h
+[MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE) © 2026 171h
+
+本仓库采用 [MITNC-1.0](https://github.com/the-shop/mitnc) 协议，许可证全文见 [LICENSE](./LICENSE)。
