@@ -1,7 +1,7 @@
 {
   "name": "vite-plugin-dev-server-footer",
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Nuxt-style pinned terminal footer for Vite dev and preview servers: local URL, basic info and HMR status.",
   "author": "171h <40647432+171h@users.noreply.github.com>",
   "license": "MIT",
