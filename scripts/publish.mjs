@@ -16,10 +16,14 @@ import { execSync } from 'node:child_process'
 import process from 'node:process'
 
 import {
+  captureCommand,
+  checkNpmLogin,
   confirm,
   createReadline,
+  formatCommand,
   getPackageJson,
   NPM_REGISTRY,
+  printNpmPublishTroubleshooting,
   repoRoot,
 } from './release-lib.mjs'
 
@@ -45,7 +49,7 @@ function printUsage() {
     '  -y, --yes          跳过确认',
     '  -h, --help         显示帮助',
     '',
-    '其余参数（--otp、--provenance、--force 等）会原样传给 pnpm publish。',
+    '其余参数（--otp、--provenance、--force 等）会原样传给 npm publish。',
   ].join('\n'))
 }
 
@@ -73,32 +77,10 @@ function parseArgs(argv) {
   return { forwarded, skipChecks, yes, help }
 }
 
-function quoteArg(arg) {
-  if (/^[\w@./:=+-]+$/.test(arg))
-    return arg
-
-  if (process.platform === 'win32')
-    return `"${arg.replace(/"/g, '""')}"`
-
-  return `'${arg.replace(/'/g, `'\\''`)}'`
-}
-
-function formatCommand(command, args) {
-  return [command, ...args].map(quoteArg).join(' ')
-}
-
 function run(command, args) {
   execSync(formatCommand(command, args), {
     cwd: repoRoot,
     stdio: 'inherit',
-  })
-}
-
-function capture(command, args) {
-  return execSync(formatCommand(command, args), {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
   })
 }
 
@@ -136,7 +118,7 @@ function stripOption(args, name) {
 
 function versionExists(name, version, registry) {
   try {
-    const output = capture('pnpm', [
+    const output = captureCommand('npm', [
       'view',
       `${name}@${version}`,
       'version',
@@ -147,28 +129,11 @@ function versionExists(name, version, registry) {
   }
   catch (error) {
     const stderr = String(error.stderr ?? '')
-    // 包或版本不存在时 pnpm view 返回 404，属于可发布状态。
-    if (stderr.includes('404') || stderr.includes('ERR_PNPM_FETCH_404'))
+    // 包或版本不存在时 npm view 返回 404，属于可发布状态。
+    if (stderr.includes('404'))
       return false
 
     throw new Error(`查询 npm 版本失败：${stderr.trim() || error.message}`)
-  }
-}
-
-function checkLogin(registry) {
-  try {
-    const user = capture('pnpm', ['whoami', '--registry', registry]).trim()
-    console.log(`npm 登录用户：${user}`)
-    return true
-  }
-  catch (error) {
-    const message = String(error.stderr ?? '').trim()
-    console.error(`\n❌ 未登录 ${registry}`)
-    console.error(`请先执行：pnpm login --registry ${registry}`)
-    if (message)
-      console.error(message)
-    process.exitCode = 1
-    return false
   }
 }
 
@@ -221,8 +186,10 @@ async function main() {
     return
   }
 
-  if (!dryRun && !checkLogin(registry))
+  if (!dryRun && !checkNpmLogin(registry)) {
+    process.exitCode = 1
     return
+  }
 
   if (!skipChecks) {
     console.log('▶ 执行发布前检查 ...\n')
@@ -256,7 +223,6 @@ async function main() {
 
   const finalArgs = [
     'publish',
-    '--no-git-checks',
     '--registry',
     registry,
     ...(hasOption(publishArgs, '--access')
@@ -265,15 +231,16 @@ async function main() {
     ...publishArgs,
   ]
 
-  console.log(`\n▶ 执行 ${formatCommand('pnpm', finalArgs)} ...\n`)
+  console.log(`\n▶ 执行 ${formatCommand('npm', finalArgs)} ...\n`)
 
   try {
-    run('pnpm', finalArgs)
+    run('npm', finalArgs)
   }
   catch {
     console.error('\n❌ 发布失败。')
     console.error('可修复登录/权限/网络问题后重试：')
-    console.error(`  ${formatCommand('pnpm', finalArgs)}`)
+    console.error(`  ${formatCommand('npm', finalArgs)}`)
+    printNpmPublishTroubleshooting(registry)
     process.exitCode = 1
     return
   }

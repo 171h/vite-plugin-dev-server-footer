@@ -12,13 +12,16 @@ import process from 'node:process'
 
 import {
   backupReleaseFiles,
+  checkNpmLogin,
   collectReleaseContext,
   confirm,
   createReadline,
+  formatCommand,
   generateChangelog,
   gitCommitAndTag,
   gitPush,
   NPM_REGISTRY,
+  printNpmPublishTroubleshooting,
   promptVersion,
   renderChangelogBlock,
   repoRoot,
@@ -29,6 +32,14 @@ import {
 function run(command) {
   execSync(command, { cwd: repoRoot, stdio: 'inherit' })
 }
+
+const npmPublishCommand = formatCommand('npm', [
+  'publish',
+  '--access',
+  'public',
+  '--registry',
+  NPM_REGISTRY,
+])
 
 function runChecksAndPack() {
   run('pnpm run lint')
@@ -68,7 +79,7 @@ function printReleasePlan({ version, tag, currentVersion, lastTag, commits, will
     console.log(`  3. git commit: chore(release): 发布 ${tag}`)
     console.log(`  4. git tag ${tag}`)
   }
-  console.log('  9. （单独确认后）pnpm publish 发布到 npm')
+  console.log('  9. （单独确认后）npm publish 发布到 npm')
   console.log('  10. （单独确认后）git push 推送提交与 tag')
   console.log('────────────────────────────────────────\n')
 }
@@ -132,11 +143,16 @@ async function main() {
     gitCommitAndTag(version, tag)
     console.log(`✅ 本地发布完成：${tag}`)
 
-    const willPublish = await confirm(rl, '\n是否立即发布到 npm (pnpm publish)？')
+    const willPublish = await confirm(rl, '\n是否立即发布到 npm (npm publish)？')
     if (willPublish) {
       console.log('\n▶ 发布到 npm ...')
+      if (!checkNpmLogin(NPM_REGISTRY)) {
+        console.error('本地 commit 与 tag 已保留。完成 npm 登录后请执行 pnpm publish:npm 发布当前版本，再推送提交与 tag。')
+        process.exitCode = 1
+        return
+      }
       try {
-        run(`pnpm publish --no-git-checks --access public --registry ${NPM_REGISTRY}`)
+        run(npmPublishCommand)
         console.log(`✅ 已发布到 npm：https://www.npmjs.com/package/vite-plugin-dev-server-footer/v/${version}`)
       }
       catch (error) {
@@ -145,8 +161,9 @@ async function main() {
           : String(error)
         console.error(`\n❌ npm 发布失败：${message}`)
         console.error('本地 commit 与 tag 已保留，可修复登录/权限后手动重试：')
-        console.error('  pnpm publish --no-git-checks --access public')
+        console.error(`  ${npmPublishCommand}`)
         console.error(`  git push origin HEAD && git push origin ${tag}`)
+        printNpmPublishTroubleshooting(NPM_REGISTRY)
         process.exitCode = 1
         return
       }

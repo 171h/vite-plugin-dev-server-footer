@@ -70,7 +70,7 @@ jobs:
 
       - name: Publish to npm
         if: steps.npm-version.outputs.published != 'true'
-        run: pnpm publish --no-git-checks --access public --provenance --registry https://registry.npmjs.org
+        run: npm publish --access public --provenance --registry https://registry.npmjs.org
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 

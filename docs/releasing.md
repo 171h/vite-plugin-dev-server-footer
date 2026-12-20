@@ -40,7 +40,7 @@
 
 ```bash
 # 首次发布前登录 npmjs（默认发布到 https://registry.npmjs.org）
-pnpm login --registry https://registry.npmjs.org
+npm login --registry https://registry.npmjs.org
 
 # 检查登录/版本存在性并执行 lint、typecheck、test:run、build、check:package，确认后发布
 pnpm publish:npm
@@ -61,16 +61,26 @@ pnpm publish:npm --skip-checks
 - 发布前检查 npm 上是否已存在同一版本，避免重复发布；`--force` 可跳过该检查（不建议覆盖已发布版本）。
 - 非 dry-run 时检查当前 npm 登录状态。
 - 默认执行 `lint`、`typecheck`、`test:run`、`build`、`check:package`。
-- `--tag`、`--otp`、`--provenance`、`--access` 等参数会转发给 `pnpm publish`。
+- `--tag`、`--otp`、`--provenance`、`--access` 等参数会转发给 `npm publish`。
 - 不修改版本号、不生成 CHANGELOG、不创建 commit/tag；完整流程请使用 `pnpm release`。
+- 脚本统一调用 `npm publish`，登录检查与实际上传使用同一套 npm 凭据（`~/.npmrc`）。
 
 也可以在已登录时直接使用：
 
 ```bash
-pnpm publish --access public --registry https://registry.npmjs.org
+npm publish --access public --registry https://registry.npmjs.org
 ```
 
-原生 `pnpm publish` 会通过 `prepublishOnly` 自动构建（`pnpm run build`），但不会自动执行 lint/测试/版本存在性检查。
+原生 `npm publish` 会通过 `prepublishOnly` 自动构建（`pnpm run build`），但不会自动执行 lint/测试/版本存在性检查。
+
+### 认证与 401 / 404 排查
+
+pnpm 12 把登录凭据保存在 pnpm 自己的全局配置中，与 npm 的 `~/.npmrc` 是两份独立的数据。若 pnpm 中残留了过期凭据，`pnpm whoami` 会返回 401，`pnpm publish` 也会以未认证身份上传；npm 对未认证或无权发布的新包名返回的是具有误导性的 `404 Not Found`，而不是 403。
+
+- 本仓库的 `publish:npm` 与 `release` 已直接使用 `npm publish`。先用 `npm whoami --registry https://registry.npmjs.org` 检查登录状态；未登录或已过期时执行 `npm login --registry https://registry.npmjs.org`。
+- 如果直接执行 `pnpm whoami` / `pnpm publish` 返回 401/404，但 npm 的登录正常，先执行 `pnpm logout --registry https://registry.npmjs.org` 清除 pnpm 独立保存的旧登录，再重试。
+- `404 Not Found` 也可能是 npm 账号或 token 没有发布权限：首次发布新包时，Granular Access Token 的 Packages and scopes 需要选择 All Packages（或包含该包的可创建 scope），权限选择 Read and write，并按需开启 bypass 2FA。
+- 返回 `EOTP` 或提示需要一次性密码时，需在交互式终端完成浏览器验证，或使用开启 bypass 2FA 的 token；`pnpm publish:npm` 可追加 `--otp <code>` 转发给 npm。
 
 ### 完整本地发布流程
 
@@ -85,7 +95,7 @@ RELEASE_VERSION=0.2.0 pnpm release
 1. 更新 `package.json` 的 `version` 与 `CHANGELOG.md` 顶部区块；
 2. 执行 `lint`、`typecheck`、`test:run`、`build`、`check:package` 与 `pnpm pack --pack-destination dist`（设置 `RELEASE_SKIP_BUILD=1` 可跳过，不推荐）；
 3. `git commit -m "chore(release): 发布 vX.Y.Z"`（仅提交 `package.json` 与 `CHANGELOG.md`）并创建本地 tag；
-4. 单独询问是否立即执行 `pnpm publish --no-git-checks --access public --registry https://registry.npmjs.org`；
+4. 单独询问是否立即执行 `npm publish --access public --registry https://registry.npmjs.org`；
 5. 单独询问是否推送提交与 tag 到 `origin`。
 
 - 测试/构建/打包失败时，版本号与 CHANGELOG 会回滚到修改前。
@@ -109,7 +119,7 @@ pnpm release:github 0.2.0        # 指定版本
 
 1. 在 `ubuntu-latest` 安装依赖并运行 `lint`、`typecheck`、`test:run`、`build`、`check:package`；
 2. 检查 npm 上是否已存在该版本，已存在则跳过 publish；
-3. 否则执行 `pnpm publish --no-git-checks --access public --provenance --registry https://registry.npmjs.org`（`NODE_AUTH_TOKEN` 来自仓库 secret `NPM_TOKEN`；`prepublishOnly` 会再次构建并清理 `dist`）；
+3. 否则执行 `npm publish --access public --provenance --registry https://registry.npmjs.org`（`NODE_AUTH_TOKEN` 来自仓库 secret `NPM_TOKEN`；`prepublishOnly` 会再次构建并清理 `dist`）；
 4. 发布完成后执行 `pnpm pack --pack-destination dist` 生成 GitHub Release 使用的 tarball；
 5. 用 `scripts/extract-release-notes.mjs` 从 `CHANGELOG.md` 提取当前版本区块，创建 GitHub Release，并上传 tarball；
 6. tag 名称包含 `-`（如 `v0.2.0-beta.1`）时标记为 prerelease。
@@ -118,7 +128,7 @@ pnpm release:github 0.2.0        # 指定版本
 
 - 在 GitHub 创建公开仓库 `171h/vite-plugin-dev-server-footer`（或同时更新 `package.json` 的 `repository` / `homepage` / `bugs` 与 `scripts/release-lib.mjs` 中的 `REPO_BUILTIN`）。
 - 在 npm 上确认包名可用并拥有发布权限；npm 账号需开启 2FA（发布时使用带 publish 权限的自动化 token 或按提示提交 OTP）。
-- 在 GitHub 仓库的 `Settings → Secrets and variables → Actions` 添加 `NPM_TOKEN`：Fine-grained / Automation token，至少拥有包发布权限（`npm publish`）。该 token 只保存在 GitHub Secrets 中，不写入仓库或文档。
+- 在 GitHub 仓库的 `Settings → Secrets and variables → Actions` 添加 `NPM_TOKEN`：使用 Granular Access Token，至少拥有目标包的 Read and write 权限（首次发布新包需覆盖 All Packages 或可创建该包的 scope），并按需开启 bypass 2FA。该 token 只保存在 GitHub Secrets 中，不写入仓库或文档。
 - 仓库公开是 npm provenance 生效的前提；workflow 已声明 `id-token: write` 并使用 `--provenance`。
 - 保护 `main` 分支，要求 CI 通过；tag 只能由维护者通过发布脚本创建。
 - `workflow_dispatch` 仅用于对已存在的 `v*` tag 重新执行发布；手动触发时请在 GitHub 页面选择对应 tag。

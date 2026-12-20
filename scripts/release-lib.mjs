@@ -8,7 +8,7 @@
  * 确保两条发布链路的版本号、CHANGELOG、commit、tag、push 行为完全一致。
  */
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { stdin, stdout } from 'node:process'
@@ -54,6 +54,52 @@ export const REPO_BUILTIN = {
   actionsUrl: 'https://github.com/171h/vite-plugin-dev-server-footer/actions',
   releasesUrl: 'https://github.com/171h/vite-plugin-dev-server-footer/releases',
   npmUrl: 'https://www.npmjs.com/package/vite-plugin-dev-server-footer',
+}
+
+export function quoteArg(arg) {
+  if (/^[\w@./:=+-]+$/.test(arg))
+    return arg
+
+  if (process.platform === 'win32')
+    return `"${arg.replace(/"/g, '""')}"`
+
+  return `'${arg.replace(/'/g, `'\\''`)}'`
+}
+
+export function formatCommand(command, args) {
+  return [command, ...args].map(quoteArg).join(' ')
+}
+
+export function captureCommand(command, args) {
+  return execSync(formatCommand(command, args), {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+
+export function checkNpmLogin(registry = NPM_REGISTRY) {
+  try {
+    const user = captureCommand('npm', ['whoami', '--registry', registry]).trim()
+    console.log(`npm 登录用户：${user}`)
+    return true
+  }
+  catch (error) {
+    const message = String(error?.stderr ?? error?.message ?? error).trim()
+    console.error(`\n❌ 无法确认 ${registry} 的 npm 登录状态。`)
+    console.error(`请先执行 npm login --registry ${registry}（或更新 npm 凭据）后重试。`)
+    if (message)
+      console.error(message)
+    return false
+  }
+}
+
+export function printNpmPublishTroubleshooting(registry = NPM_REGISTRY) {
+  console.error('排查建议：')
+  console.error(`  1. 执行 npm whoami --registry ${registry} 确认 npm 登录有效；未登录或已过期时执行 npm login --registry ${registry}。`)
+  console.error(`  2. 若 npm 登录正常但 pnpm 命令报 401/404，通常是 pnpm 独立保存的旧凭据覆盖了 npm 登录：先执行 pnpm logout --registry ${registry}，再重试（本仓库发布脚本已直接使用 npm publish）。`)
+  console.error('  3. 首次发布新包时，Granular Access Token 需要 Read and write 权限并覆盖该包（All Packages 或对应 scope），并按需开启 bypass 2FA。')
+  console.error('  4. 若提示 EOTP/需要一次性密码，请在交互式终端重试并完成浏览器验证，或为本次发布提供 OTP。')
 }
 
 export function runGit(args, { capture = false, cwd = repoRoot } = {}) {
@@ -117,7 +163,7 @@ function tagExists(tag) {
 
 function versionError(version, currentVersion) {
   if (!isValidSemver(version))
-    return `版本号格式不正确，应为 x.y.z 或 x.y.z-prerelease（如 0.2.0、0.2.0-beta.1）。`
+    return `版本号格式不正确，应为 x.y.z 或 x.y.z-prerelease（如 0.2.0、0.2.0-beta.1），可带 v 前缀。`
 
   if (version === currentVersion)
     return `新版本号与当前 package.json 版本号相同（${currentVersion}）。`
@@ -149,7 +195,7 @@ export async function promptVersion(rl, currentVersion, preset) {
   }
 
   while (true) {
-    const raw = await ask(rl, `请输入发布版本号（格式 vx.x.x，例如 v0.2.0）：`)
+    const raw = await ask(rl, `请输入发布版本号（例如 0.2.0 或 v0.2.0）：`)
     const version = normalizeVersion(raw)
     const error = versionError(version, currentVersion)
 
