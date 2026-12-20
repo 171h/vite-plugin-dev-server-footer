@@ -8,6 +8,18 @@ import { createFakeServer, createFixtureProject, FakeEmitter, FakeFooterOutput }
 
 const ESC = '\u001B'
 const fixtures: Array<{ cleanup: () => void }> = []
+const TERMINATION_SIGNALS: NodeJS.Signals[] = process.platform === 'win32'
+  ? [
+      'SIGINT',
+      'SIGTERM',
+      'SIGHUP',
+      'SIGBREAK',
+    ]
+  : [
+      'SIGINT',
+      'SIGTERM',
+      'SIGHUP',
+    ]
 
 afterEach(() => {
   for (const fixture of fixtures.splice(0))
@@ -182,6 +194,68 @@ describe('开发服务器状态栏', () => {
     expect(stdout.output()).toContain('1 update')
     expect(stdout.output()).toContain('last src/main.ts')
     server.close()
+  })
+
+  it('按下 Ctrl+C（SIGINT）中断时清除底部状态栏，并在没有其它处理器时恢复默认终止行为', () => {
+    const fixture = createFixture()
+    const stdout = new FakeFooterOutput({ rows: 24, columns: 120 })
+    const server = createFakeServer({ root: fixture.root })
+    const listenersBefore = new Map<NodeJS.Signals, number>()
+    for (const signal of TERMINATION_SIGNALS)
+      listenersBefore.set(signal, process.listenerCount(signal))
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    const hooks = asHooks(createPlugin(stdout))
+
+    hooks.configureServer?.(server)
+    server.listen(['http://localhost:5173/'])
+    const addedSignalHandler = (signal: NodeJS.Signals): (() => void) | undefined => {
+      const before = listenersBefore.get(signal) ?? 0
+      return process.listeners(signal).slice(before)[0] as (() => void) | undefined
+    }
+    for (const signal of TERMINATION_SIGNALS) {
+      expect(process.listenerCount(signal) - (listenersBefore.get(signal) ?? 0)).toBe(1)
+      expect(typeof addedSignalHandler(signal)).toBe('function')
+    }
+
+    stdout.clearOutput()
+    addedSignalHandler('SIGINT')?.()
+    const output = stdout.output()
+    expect(output).toContain(`${ESC}7${ESC}[20;1H${ESC}[J${ESC}8${ESC}[r`)
+    expect(output).toContain(`${ESC}[r`)
+    for (const signal of TERMINATION_SIGNALS)
+      expect(process.listenerCount(signal)).toBe(listenersBefore.get(signal))
+
+    if (listenersBefore.get('SIGINT') === 0)
+      expect(killSpy).toHaveBeenCalledWith(process.pid, 'SIGINT')
+    else
+      expect(killSpy).not.toHaveBeenCalled()
+  })
+
+  it('存在其它 SIGINT 处理器时只清理自身状态栏，不抢先终止进程', () => {
+    const fixture = createFixture()
+    const stdout = new FakeFooterOutput({ rows: 24, columns: 120 })
+    const server = createFakeServer({ root: fixture.root })
+    const otherHandler = (): void => undefined
+    process.on('SIGINT', otherHandler)
+    try {
+      const listenerCountBefore = process.listenerCount('SIGINT')
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true)
+      const hooks = asHooks(createPlugin(stdout))
+      hooks.configureServer?.(server)
+      server.listen(['http://localhost:5173/'])
+      const added = process.listeners('SIGINT').slice(listenerCountBefore)[0] as (() => void) | undefined
+      expect(typeof added).toBe('function')
+
+      stdout.clearOutput()
+      added?.()
+      expect(stdout.output()).toContain(`${ESC}7${ESC}[20;1H${ESC}[J${ESC}8${ESC}[r`)
+      expect(killSpy).not.toHaveBeenCalled()
+      expect(process.listeners('SIGINT')).toContain(otherHandler)
+      expect(process.listenerCount('SIGINT')).toBe(listenerCountBefore)
+    }
+    finally {
+      process.off('SIGINT', otherHandler)
+    }
   })
 
   it('读取 package.json 作为默认名称与版本；缺失时回退到 Vite', () => {

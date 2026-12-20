@@ -1,6 +1,9 @@
 // 文件说明：状态栏渲染与终端生命周期测试：文案、颜色、宽度截断、TTY/CI、滚动区域、resize 与恢复。
 
 import type { FooterStatus } from './types'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { buildFooterLines, createTerminalFooter, displayWidth } from './footer'
 import { enLabels, zhCNLabels } from './labels'
@@ -251,6 +254,36 @@ describe('createTerminalFooter 固定区域生命周期', () => {
     expect(stdout.output()).toContain(`${ESC}[1;19r`)
     expect(stdout.output()).toContain(`${ESC}[20;1H${ESC}[2K  my-app`)
     footer.stop()
+  })
+
+  it('立即停止时通过 fd 同步清除状态栏，便于进程退出前刷出', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'vite-footer-sync-'))
+    const file = path.join(dir, 'sync.log')
+    const fd = openSync(file, 'w')
+    try {
+      const stdout = new FakeFooterOutput({ rows: 24, columns: 120, fd })
+      const footer = createTerminalFooter({
+        stdout,
+        enabled: true,
+        color: false,
+        render: (columns, color) => buildFooterLines(createStatus(), { columns, color, labels: enLabels }),
+      })
+      footer.start()
+      expect(footer.isActive()).toBe(true)
+      expect(stdout.output()).toContain(`${ESC}[1;19r`)
+
+      stdout.clearOutput()
+      footer.stop(true)
+      expect(footer.isActive()).toBe(false)
+      // 终止路径绕过异步 stdout 队列，同步写入底层 fd。
+      expect(stdout.output()).toBe('')
+      const syncOutput = readFileSync(file, 'utf8')
+      expect(syncOutput).toContain(`${ESC}7${ESC}[20;1H${ESC}[J${ESC}8${ESC}[r`)
+    }
+    finally {
+      closeSync(fd)
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('初始终端过小时不绘制，恢复到足够行数后自动绘制', () => {

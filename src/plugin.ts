@@ -11,6 +11,7 @@ import type {
   FooterStatus,
 } from './types'
 import { readFileSync } from 'node:fs'
+import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { version as viteVersion } from 'vite'
@@ -22,6 +23,18 @@ const DEFAULT_DEV_PORT = 5173
 const DEFAULT_PREVIEW_PORT = 4173
 const URL_SYNC_DELAYS = [0, 50, 200] as const
 const VITE_MAJOR = Number.parseInt(viteVersion.split('.')[0] ?? '0', 10)
+const TERMINATION_SIGNALS: NodeJS.Signals[] = process.platform === 'win32'
+  ? [
+      'SIGINT',
+      'SIGTERM',
+      'SIGHUP',
+      'SIGBREAK',
+    ]
+  : [
+      'SIGINT',
+      'SIGTERM',
+      'SIGHUP',
+    ]
 
 interface ResolvedUrlsLike {
   local?: string[]
@@ -72,6 +85,7 @@ interface RuntimeState {
 
 interface Controller {
   dispose: () => void
+  disposeImmediately: () => void
   recordUpdate: (file: string) => void
 }
 
@@ -185,6 +199,7 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
     if (!enabled) {
       return {
         dispose: () => undefined,
+        disposeImmediately: () => undefined,
         recordUpdate: () => undefined,
       }
     }
@@ -301,16 +316,30 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
     const timerHandles: Array<ReturnType<typeof setTimeout>> = []
     const cleanupCallbacks: Array<() => void> = []
 
+    const disposeInternal = (immediate: boolean): boolean => {
+      if (disposed)
+        return false
+      disposed = true
+      for (const cleanup of cleanupCallbacks.splice(0))
+        cleanup()
+      for (const timer of timerHandles.splice(0))
+        clearTimeout(timer)
+      footer.stop(immediate)
+      return true
+    }
+
     const controller: Controller = {
       dispose: () => {
-        if (disposed)
+        if (!disposeInternal(false))
           return
-        disposed = true
-        for (const cleanup of cleanupCallbacks.splice(0))
-          cleanup()
-        for (const timer of timerHandles.splice(0))
-          clearTimeout(timer)
-        footer.stop()
+        if (activeFooters.get(stdout) === controller)
+          activeFooters.delete(stdout)
+        if (devController === controller)
+          devController = undefined
+      },
+      disposeImmediately: () => {
+        if (!disposeInternal(true))
+          return
         if (activeFooters.get(stdout) === controller)
           activeFooters.delete(stdout)
         if (devController === controller)
@@ -422,10 +451,35 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
       httpServer?.off?.('listening', onListening)
       httpServer?.off?.('close', controller.dispose)
     })
-    process.once('exit', controller.dispose)
+
+    const onProcessExit = (): void => {
+      controller.disposeImmediately()
+    }
+    process.once('exit', onProcessExit)
     cleanupCallbacks.push(() => {
-      process.off('exit', controller.dispose)
+      process.off('exit', onProcessExit)
     })
+
+    // Ctrl+C（SIGINT）等终止信号默认不会触发 exit 事件；由插件先同步清除状态栏，
+    // 移除自身监听后若没有其它处理者，再恢复默认信号终止行为，不吞掉中断语义。
+    for (const signal of TERMINATION_SIGNALS) {
+      const onSignal = (): void => {
+        controller.disposeImmediately()
+        if (process.listenerCount(signal) === 0) {
+          try {
+            process.kill(process.pid, signal)
+          }
+          catch {
+            const signalNumber = osConstants.signals[signal] ?? 0
+            process.exit(128 + signalNumber)
+          }
+        }
+      }
+      process.on(signal, onSignal)
+      cleanupCallbacks.push(() => {
+        process.off(signal, onSignal)
+      })
+    }
 
     activeFooters.get(stdout)?.dispose()
     activeFooters.set(stdout, controller)

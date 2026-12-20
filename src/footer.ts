@@ -8,6 +8,7 @@ import type {
   FooterRenderOptions,
   FooterStatus,
 } from './types'
+import { writeSync } from 'node:fs'
 import process from 'node:process'
 import { enLabels } from './labels'
 
@@ -34,7 +35,7 @@ export interface TerminalFooterOptions {
 
 export interface TerminalFooter {
   start: () => void
-  stop: () => void
+  stop: (immediate?: boolean) => void
   refresh: () => void
   isActive: () => boolean
 }
@@ -227,13 +228,32 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
     stdout.write(text)
   }
 
-  function clearRegion(): void {
+  // Windows 下 TTY 的 stdout.write 是异步的，进程被 Ctrl+C 终止或触发 exit 时可能来不及刷出；
+  // 终止路径优先用 fs.writeSync 同步写出纯 ASCII 清理序列。普通关闭与 resize 仍走流写入以保持顺序。
+  const writeImmediate = (text: string): void => {
+    if (typeof stdout.fd === 'number' && stdout.fd >= 0) {
+      try {
+        writeSync(stdout.fd, text)
+        return
+      }
+      catch {
+        // 自定义输出流可能没有可写的 fd，退回普通流写入。
+      }
+    }
+    stdout.write(text)
+  }
+
+  function clearRegion(immediate = false): void {
     if (!active)
       return
     active = false
     lastText = ''
     // 清除状态栏并恢复默认滚动范围；保存/恢复光标以免打断日志写入位置。
-    write(`${ESC}7${ESC}[${footerTop};1H${ESC}[J${ESC}8${ESC}[r`)
+    const sequence = `${ESC}7${ESC}[${footerTop};1H${ESC}[J${ESC}8${ESC}[r`
+    if (immediate)
+      writeImmediate(sequence)
+    else
+      write(sequence)
   }
 
   function draw(force = false): void {
@@ -286,12 +306,12 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
       applyRegion()
   }
 
-  function stop(): void {
+  function stop(immediate = false): void {
     if (!running)
       return
     running = false
     stdout.off?.('resize', onResize)
-    clearRegion()
+    clearRegion(immediate)
   }
 
   function refresh(): void {

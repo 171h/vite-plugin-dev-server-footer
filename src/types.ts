@@ -101,6 +101,8 @@ export interface FooterOutput {
   isTTY?: boolean
   rows?: number
   columns?: number
+  /** 底层文件描述符；存在时用于 Ctrl+C / 进程退出时的同步清理，避免异步 TTY 写入来不及刷出。 */
+  fd?: number
   write: (chunk: string) => unknown
   on?: (event: 'resize', listener: () => void) => unknown
   off?: (event: 'resize', listener: () => void) => unknown

@@ -11,12 +11,15 @@ export class FakeFooterOutput implements FooterOutput {
   rows: number
   columns: number
   writes: string[] = []
+  fd?: number
   private resizeListeners = new Set<() => void>()
 
-  constructor(options: { isTTY?: boolean, rows?: number, columns?: number } = {}) {
+  constructor(options: { isTTY?: boolean, rows?: number, columns?: number, fd?: number } = {}) {
     this.isTTY = options.isTTY ?? true
     this.rows = options.rows ?? 24
     this.columns = options.columns ?? 100
+    if (options.fd !== undefined)
+      this.fd = options.fd
   }
 
   write(chunk: string): boolean {

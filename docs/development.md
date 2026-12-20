@@ -103,7 +103,7 @@ pnpm check:package    # publint + attw（esm-only profile）
 - `running`：已调用 `start()` 且启用；`active`：当前确实绘制了区域。
 - 启动时若行数不足（`rows < 10`），保持 `running` 但不绘制；resize 到足够行数后自动绘制。
 - 缩小到不足 10 行时清理并暂停；重新放大后重建。
-- `stop()` 清理区域、恢复滚动范围并移除 resize 监听；重复调用安全。
+- `stop()` 清理区域、恢复滚动范围并移除 resize 监听；重复调用安全。传入 `stop(true)` 时使用 `fd` 同步写出清理序列，供信号与 `exit` 路径在进程结束前刷出。
 - 只在状态文本变化时重绘，避免无意义写入。
 
 ### 事件与生命周期
@@ -114,7 +114,7 @@ pnpm check:package    # publint + attw（esm-only profile）
 2. 监听 `httpServer` 的 `listening` → 读取 `resolvedUrls.local` / `network`，进入 `ready`；监听 `close` → `dispose()`。
 3. 在 `listening` 后 0 / 50 / 200ms 再次同步地址，兼容预览服务器延迟填充 `resolvedUrls`。
 4. HMR 客户端连接/断开更新 `clients`；`hotUpdate` / `handleHotUpdate` 更新 `updates` 与 `lastFile`。
-5. `process.once('exit', dispose)` 兜底恢复终端；`dispose()` 移除所有监听、定时器、退出回调并恢复滚动区域。
+5. 注册 `exit` 与终止信号（`SIGINT`、`SIGTERM`、`SIGHUP`，Windows 还包含 `SIGBREAK`）兜底清理：`dispose()` 移除所有监听、定时器、退出回调并恢复滚动区域；`disposeImmediately()` 通过 `fd` 同步写出清理序列。信号处理器清理后若已无其它监听者，会重新触发该信号以恢复默认终止行为，不会吞掉 Ctrl+C。
 6. 同一 `stdout` 上新建状态栏时，先 `dispose()` 旧控制器；旧服务器关闭不会清除新状态栏（`WeakMap<FooterOutput, Controller>` 管理当前活动实例）。
 
 预览服务器（`configurePreviewServer`）：
