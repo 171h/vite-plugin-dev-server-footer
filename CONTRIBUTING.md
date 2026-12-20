@@ -10,7 +10,7 @@
 
 ## 开发环境
 
-- Node.js `>=20.19.0`，推荐按 `.nvmrc` 使用 Node 24。
+- Node.js `>=22.18.0`，推荐按 `.nvmrc` 使用 Node 24。
 - pnpm `12.11.2`（`packageManager` 已声明，可用 Corepack 启用）。
 - Git；Windows、macOS、Linux 均可。
 
@@ -63,7 +63,7 @@ pnpm check:package
 
 CI 还会运行：
 
-- Node 20 / 22 / 24 测试矩阵；
+- Node 22 / 24 测试矩阵；
 - Vite 5.4 / 6.4 / 7.3 / 8.4 兼容矩阵（`scripts/compat-check.mjs`）。
 
 ## 报告缺陷

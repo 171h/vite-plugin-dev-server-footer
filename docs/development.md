@@ -4,7 +4,7 @@
 
 ## 环境要求
 
-- Node.js `>=20.19.0`，推荐使用 `.nvmrc` 指定的 `24`（CI 覆盖 Node 20 / 22 / 24）。
+- Node.js `>=22.18.0`，推荐使用 `.nvmrc` 指定的 `24`（CI 覆盖 Node 22 / 24）。
 - pnpm `12.11.2`（`packageManager` 已固定；可用 Corepack 启用）。
 - Git；在 Windows 或 macOS 上均可在原生终端运行测试。
 
@@ -152,6 +152,8 @@ workdir="$(mktemp -d)"
 pnpm pack --pack-destination "$workdir"
 mkdir "$workdir/run" && cd "$workdir/run"
 printf '%s\n' '{"name":"compat-run","private":true,"type":"module"}' > package.json
+# pnpm 12 默认阻止未批准的依赖构建脚本；esbuild 需要执行 postinstall。
+printf '%s\n' 'packages:' '  - .' 'allowBuilds:' '  esbuild: true' > pnpm-workspace.yaml
 pnpm add "vite@5.4.21" ../vite-plugin-dev-server-footer-*.tgz
 cp "$OLDPWD/scripts/compat-check.mjs" .
 node compat-check.mjs
@@ -168,7 +170,7 @@ node compat-check.mjs
 - **文件注释**：每个源码/脚本文件顶部写中文文件级注释，说明最终行为、约束与原因；不保留调试输出、死代码或注释掉的旧代码。
 - **样式**：遵循 `@antfu/eslint-config`；2 空格缩进、单引号、无分号。
 - **依赖管理**：所有依赖固定在 `pnpm-lock.yaml`；`devDependencies` 保持在必要范围；Dependabot 按月提交依赖更新 PR；升级 Vite 或 TypeScript 大版本时需跑完整门禁与兼容矩阵。
-- **Node 目标**：`tsdown` 目标 `node20`；不要使用 Node 20.19 不支持的运行时特性（`scripts/compat-check.mjs` 中全局 `WebSocket` 已做存在性判断）。
+- **Node 目标**：`tsdown` 目标 `node22`；发布包要求 Node.js `>=22.18.0`（与 Vite 8、Vitest 5、tsdown 0.23 等开发工具链的要求对齐）。`scripts/compat-check.mjs` 中全局 `WebSocket` 已做存在性判断。
 
 ## 修改流程
 
