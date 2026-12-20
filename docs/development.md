@@ -50,6 +50,7 @@ pnpm check:package    # publint + attw（esm-only profile）
 │  ├─ labels.ts         # 内置 en / zh-CN 文案与合并
 │  ├─ types.ts          # 公共类型
 │  ├─ test-helpers.ts   # 伪 TTY、伪服务器、临时项目夹具、等待工具（仅测试）
+│  ├─ labels.test.ts    # 中英文文案与局部覆盖
 │  ├─ footer.test.ts    # 渲染、宽度、生命周期、TTY/CI/NO_COLOR
 │  ├─ plugin.test.ts    # 钩子、dev/preview、HMR、重启接管、禁用场景
 │  └─ integration.test.ts # 真实 Vite 开发/预览服务器集成测试
@@ -135,6 +136,7 @@ pnpm check:package    # publint + attw（esm-only profile）
 
 ### 测试策略
 
+- **`src/labels.test.ts`（3 个用例）**：内置文案、局部覆盖、显式 `undefined` 不覆盖默认值。
 - **`src/footer.test.ts`（13 个用例）**：纯文本渲染（英文/中文/启动/就绪/连接/预览/额外地址/宽度截断/控制字符）、`displayWidth`、固定区域几何、resize 暂停恢复、非 TTY / CI / NO_COLOR。
 - **`src/plugin.test.ts`（9 个用例）**：`config` 钩子、dev 完整生命周期（启动→监听→连接→更新→忽略规则→断开→关闭恢复）、自定义回调、默认 package 元数据、`ws` 回退与 `handleHotUpdate`、重启接管、非 TTY/CI/NO_COLOR、预览地址延迟同步与 `preview: false`。
 - **`src/integration.test.ts`（2 个用例）**：真实 `createServer` 与 `preview`，验证实际地址、真实 `hotUpdate` 更新统计、关闭后恢复序列。
