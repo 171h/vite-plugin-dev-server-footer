@@ -108,9 +108,9 @@ pnpm release:github 0.2.0        # 指定版本
 推送 tag 后触发 `.github/workflows/release.yml`：
 
 1. 在 `ubuntu-latest` 安装依赖并运行 `lint`、`typecheck`、`test:run`、`build`、`check:package`；
-2. `pnpm pack --pack-destination dist` 生成 tarball；
-3. 检查 npm 上是否已存在该版本，已存在则跳过 publish；
-4. 否则执行 `pnpm publish --no-git-checks --access public --provenance --registry https://registry.npmjs.org`（`NODE_AUTH_TOKEN` 来自仓库 secret `NPM_TOKEN`）；
+2. 检查 npm 上是否已存在该版本，已存在则跳过 publish；
+3. 否则执行 `pnpm publish --no-git-checks --access public --provenance --registry https://registry.npmjs.org`（`NODE_AUTH_TOKEN` 来自仓库 secret `NPM_TOKEN`；`prepublishOnly` 会再次构建并清理 `dist`）；
+4. 发布完成后执行 `pnpm pack --pack-destination dist` 生成 GitHub Release 使用的 tarball；
 5. 用 `scripts/extract-release-notes.mjs` 从 `CHANGELOG.md` 提取当前版本区块，创建 GitHub Release，并上传 tarball；
 6. tag 名称包含 `-`（如 `v0.2.0-beta.1`）时标记为 prerelease。
 
