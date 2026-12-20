@@ -31,8 +31,6 @@ pnpm check:package    # publint + attw（esm-only profile）
 | --- | --- |
 | `pnpm dev` | tsdown watch 构建 |
 | `pnpm playground` | 构建插件并启动 Vue 3 演练场，见 [playground/README.md](../playground/README.md) |
-| `pnpm playground:build` | 构建插件与演练场的生产产物 |
-| `pnpm playground:preview` | 构建并启动演练场的 `vite preview` |
 | `pnpm test` | Vitest watch 模式 |
 | `pnpm test:coverage` | 运行测试并生成覆盖率（`coverage/`，被忽略） |
 | `pnpm lint:fix` | 自动修复 ESLint 问题 |

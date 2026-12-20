@@ -23,16 +23,9 @@ pnpm playground
 4. 拖动终端高度或缩小窗口：行数不足 10 行时状态栏暂时隐藏，恢复后重新出现。
 5. 在终端按 `Ctrl+C`：Vite 退出，底部状态栏被清除，滚动区域恢复，终端可以继续输入命令。
 
-## 其他命令
+## 类型检查
 
 ```bash
-# 仅构建 playground（先构建根插件，再执行 vue-tsc 与 vite build）
-pnpm playground:build
-
-# 构建并启动 vite preview，观察“静态预览，无热更新”状态栏
-pnpm playground:preview
-
-# 单独对 playground 做 Vue / TypeScript 类型检查
 pnpm --filter footer-playground typecheck
 ```
 

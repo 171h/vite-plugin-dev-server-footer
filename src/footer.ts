@@ -25,7 +25,7 @@ const ANSI_ALL = new RegExp(`${ESC}\\[[0-9;]*m`, 'g')
 export const FOOTER_HEIGHT = 5
 const MIN_ROWS_MARGIN = 5
 
-export interface TerminalFooterOptions {
+interface TerminalFooterOptions {
   stdout: FooterOutput
   /** 按当前列数与颜色开关渲染 5 行状态栏。 */
   render: (columns: number, color: boolean) => string[]
@@ -33,7 +33,7 @@ export interface TerminalFooterOptions {
   color?: boolean
 }
 
-export interface TerminalFooter {
+interface TerminalFooter {
   start: () => void
   stop: (immediate?: boolean) => void
   refresh: () => void

@@ -99,7 +99,7 @@ export class FakeEmitter {
   }
 }
 
-export interface FakeDevServer {
+interface FakeDevServer {
   config: {
     root: string
     mode: string
@@ -163,7 +163,7 @@ export function createFakeServer(options: {
   return server
 }
 
-export interface FixtureProject {
+interface FixtureProject {
   root: string
   cleanup: () => void
 }

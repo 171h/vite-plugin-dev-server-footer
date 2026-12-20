@@ -56,8 +56,6 @@
     "dev": "tsdown --watch",
     "build": "tsdown",
     "playground": "pnpm run build && pnpm --filter footer-playground dev",
-    "playground:build": "pnpm run build && pnpm --filter footer-playground build",
-    "playground:preview": "pnpm run playground:build && pnpm --filter footer-playground preview",
     "typecheck": "tsc --noEmit && pnpm --filter footer-playground typecheck",
     "test": "vitest",
     "test:run": "vitest run",
