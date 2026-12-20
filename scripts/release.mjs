@@ -1,195 +1,166 @@
 #!/usr/bin/env node
-
-/**
- * 本地发布脚本：更新版本号与 CHANGELOG，执行测试/构建/打包，
- * 创建本地 commit 与 tag，然后可选择立即发布到 npm 并推送远程。
- *
- * GitHub Actions 发布版本见 scripts/release-github.mjs。
- */
-
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
 import process from 'node:process'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
 
-import {
-  backupReleaseFiles,
-  checkNpmLogin,
-  collectReleaseContext,
-  confirm,
-  createReadline,
-  formatCommand,
-  generateChangelog,
-  gitCommitAndTag,
-  gitPush,
-  NPM_REGISTRY,
-  printNpmPublishTroubleshooting,
-  promptVersion,
-  renderChangelogBlock,
-  repoRoot,
-  restoreReleaseFiles,
-  updateVersionFiles,
-} from './release-lib.mjs'
+process.chdir(fileURLToPath(new URL('..', import.meta.url)))
+const registry = 'https://registry.npmjs.org'
+const files = ['package.json', 'CHANGELOG.md']
+const groups = {
+  feat: '✨ 新增',
+  fix: '🐛 修复',
+  perf: '⚡ 性能',
+  refactor: '♻️ 重构',
+  docs: '📚 文档',
+  test: '✅ 测试',
+  ci: '🔧 持续集成',
+  chore: '🔨 杂项',
+}
+
+function git(...args) {
+  return execFileSync('git', args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  }).trim()
+}
 
 function run(command) {
-  execSync(command, { cwd: repoRoot, stdio: 'inherit' })
+  execSync(command, { stdio: 'inherit' })
 }
 
-const npmPublishCommand = formatCommand('npm', [
-  'publish',
-  '--access',
-  'public',
-  '--registry',
-  NPM_REGISTRY,
-])
-
-function runChecksAndPack() {
-  run('pnpm run lint')
-  run('pnpm run typecheck')
-  run('pnpm run test:run')
-  run('pnpm run build')
-  run('pnpm run check:package')
-  run('pnpm pack --pack-destination dist')
+function checkTree() {
+  if (git('status', '--porcelain'))
+    throw new Error('请先提交或暂存到 stash，确保工作区干净。')
 }
 
-function printReleasePlan({ version, tag, currentVersion, lastTag, commits, willBuild }) {
-  console.log('\n────────────────────────────────────────')
-  console.log('📦 发布计划预览')
-  console.log('────────────────────────────────────────')
-  console.log(`当前版本: ${currentVersion}`)
-  console.log(`目标版本: ${version}（tag: ${tag}）`)
-  console.log(`比较区间: ${lastTag
-    ? `${lastTag}..HEAD`
-    : 'HEAD'}`)
-  console.log(`可记录提交: ${commits.length} 条`)
-  console.log('────────────────────────────────────────')
-  console.log('\n📝 CHANGELOG 预览:\n')
-  console.log(renderChangelogBlock(version, commits))
-  console.log('────────────────────────────────────────')
-  console.log('将依次执行:')
-  console.log(`  1. 更新 package.json 的 version -> ${version}`)
-  console.log('  2. 生成 CHANGELOG.md（新版本插入顶部）')
-  if (willBuild) {
-    console.log('  3. 执行 pnpm run lint 与 pnpm run typecheck')
-    console.log('  4. 执行 pnpm run test:run')
-    console.log('  5. 执行 pnpm run build')
-    console.log('  6. 执行 publint 与 pnpm pack（产物输出到 dist/）')
-    console.log(`  7. git commit: chore(release): 发布 ${tag}`)
-    console.log(`  8. git tag ${tag}`)
-  }
-  else {
-    console.log(`  3. git commit: chore(release): 发布 ${tag}`)
-    console.log(`  4. git tag ${tag}`)
-  }
-  console.log('  9. （单独确认后）npm publish 发布到 npm')
-  console.log('  10. （单独确认后）git push 推送提交与 tag')
-  console.log('────────────────────────────────────────\n')
+function validVersion(version) {
+  const match = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([\w.-]+))?$/.exec(version)
+  return match && (!match[1] || match[1].split('.').every(id => /^[a-z0-9-]+$/i.test(id) && !/^0\d/.test(id)))
 }
 
-async function main() {
-  const { currentVersion, lastTag } = collectReleaseContext()
-
-  console.log('\n🚀 vite-plugin-dev-server-footer 发布助手\n')
-  console.log(`当前 package.json 版本: ${currentVersion}`)
-  console.log(`最近的 git tag: ${lastTag || '(无)'}`)
-
-  const rl = createReadline()
-
+function alreadyPublished(name, version) {
   try {
-    const { version, tag } = await promptVersion(rl, currentVersion, process.argv[2])
-    const commits = collectReleaseContext().commits
+    execSync(`npm view ${name}@${version} version --json --registry ${registry}`, { stdio: 'pipe' })
+    return true
+  }
+  catch (error) {
+    if (/\bE404\b/.test(error.stderr))
+      return false
+    console.error(`npm 查询失败，尚未修改仓库。请重试：pnpm release ${version}`)
+    throw error
+  }
+}
 
-    const skipBuildEnv = process.env.RELEASE_SKIP_BUILD
-    const willBuild = skipBuildEnv !== '1' && skipBuildEnv !== 'true'
+function changelog(tag, previous) {
+  const base = git('describe', '--tags', '--always', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', tag)
+  const range = base.startsWith('v')
+    ? `${base}..HEAD`
+    : 'HEAD'
+  const log = git('log', '--no-merges', '--format=%h %s', range, '--')
+  const lines = [`## ${tag} - ${new Date().toISOString().slice(0, 10)}`]
+  for (const [type, title] of Object.entries(groups)) {
+    const entries = []
+    for (const line of log.split('\n')) {
+      const match = /^(\w+) (\w+)(?:\(([^)]+)\))?!?: (.+)$/.exec(line)
+      if (!match || match[2] !== type || (type === 'chore' && match[3] === 'release'))
+        continue
+      const scope = match[3]
+        ? `**${match[3]}**: `
+        : ''
+      entries.push(`- ${scope}${match[4]} (${match[1]})`)
+    }
+    if (entries.length)
+      lines.push('', `### ${title}`, ...entries)
+  }
+  if (lines.length === 1)
+    lines.push('', '本次发布无符合 Conventional Commits 规范的可记录改动。')
+  const [header, ...sections] = previous.split(/^## /m)
+  const history = sections.filter(section => section.split(/\s/, 1)[0] !== tag)
+  const block = lines.join('\n')
+  console.log(`\n变更范围 ${range}\n${block}\n`)
+  return `${[
+    header.trimEnd(),
+    block,
+    ...history.map(section => `## ${section.trimEnd()}`),
+  ].join('\n\n')}\n`
+}
 
-    printReleasePlan({
-      version,
-      tag,
-      currentVersion,
-      lastTag,
-      commits,
-      willBuild,
-    })
-
-    const confirmed = await confirm(rl, '是否按以上计划执行？')
-    if (!confirmed) {
-      console.log('已取消发布。')
+async function plan(pkg, previous) {
+  const branch = git('branch', '--show-current')
+  if (!branch)
+    throw new Error('请先切换到要发布的分支。')
+  const tags = git('tag', '--list', 'v[0-9]*', '--sort=-version:refname').split('\n')
+  console.log(`${pkg.name}@${pkg.version}  分支 ${branch}\n最近的本地标签：${tags.slice(0, 10).join(' ') || '无'}`)
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  const input = rl[Symbol.asyncIterator]()
+  async function ask(message) {
+    process.stdout.write(message)
+    const answer = await input.next()
+    if (answer.done)
+      throw new Error('输入已结束，取消发布。')
+    return answer.value.trim()
+  }
+  async function confirm(message) {
+    return /^y(?:es)?$/i.test(await ask(`${message} [y/N] `))
+  }
+  try {
+    let version = (process.argv[2] || '').replace(/^v/, '')
+    while (!validVersion(version)) {
+      if (version)
+        console.log('请输入有效版本号，例如 0.2.0 或 v0.2.0-beta.1。')
+      version = (await ask('目标版本或已有标签：')).replace(/^v/, '')
+    }
+    const tag = `v${version}`
+    const ref = `refs/tags/${tag}`
+    const local = tags.includes(tag)
+      ? git('rev-parse', ref)
+      : ''
+    const distTag = version.includes('-')
+      ? 'next'
+      : 'latest'
+    let publish = await confirm(`发布 ${pkg.name}@${version} 到 npm (${distTag})？`)
+    if (publish && alreadyPublished(pkg.name, version)) {
+      if (!await confirm('该版本已发布，无法覆盖。跳过 npm 并继续更新 Git？标签内容可能与 npm 包不同。'))
+        return
+      publish = false
+    }
+    const push = await confirm(`推送分支 ${branch} 和 ${tag} 到 origin？`)
+    let remote = ''
+    if (push) {
+      try {
+        remote = git('ls-remote', '--refs', 'origin', ref).split(/\s/)[0]
+      }
+      catch (error) {
+        console.error(`远端标签查询失败，尚未修改仓库。请重试：pnpm release ${version}`)
+        throw error
+      }
+    }
+    const content = changelog(tag, previous)
+    console.log(`${pkg.version} → ${version}，检查并打包，更新版本和变更日志，必要时提交。`)
+    console.log(`本地 ${tag}：${local || '新建'}\n远端 ${tag}：${push
+      ? remote || '新建'
+      : '不推送'}`)
+    console.log(publish
+      ? `npm publish → ${registry} (${distTag})`
+      : '跳过 npm 发布')
+    if ((local || remote) && !await confirm(`确认移除上述旧标签并在发布提交上重建 ${tag}？`))
       return
-    }
-
-    // 备份原文件内容，便于失败时回滚
-    const backup = backupReleaseFiles()
-
-    console.log('\n▶ 更新版本号与 CHANGELOG ...')
-    updateVersionFiles(version)
-    generateChangelog(version, commits)
-
-    if (willBuild) {
-      console.log('\n▶ 执行测试、构建与打包 ...')
-      try {
-        runChecksAndPack()
+    if (await confirm('确认执行以上发布计划？')) {
+      return {
+        pkgName: pkg.name,
+        branch,
+        version,
+        tag,
+        ref,
+        local,
+        remote,
+        distTag,
+        publish,
+        push,
+        content,
       }
-      catch (error) {
-        console.error('\n❌ 测试/构建/打包失败，正在回滚本地变更 ...')
-        restoreReleaseFiles(backup)
-        const message = error instanceof Error
-          ? error.message
-          : String(error)
-        console.error(`原因：${message}`)
-        process.exitCode = 1
-        return
-      }
-    }
-
-    console.log('\n▶ 提交并打 tag ...')
-    gitCommitAndTag(version, tag)
-    console.log(`✅ 本地发布完成：${tag}`)
-
-    const willPublish = await confirm(rl, '\n是否立即发布到 npm (npm publish)？')
-    if (willPublish) {
-      console.log('\n▶ 发布到 npm ...')
-      if (!checkNpmLogin(NPM_REGISTRY)) {
-        console.error('本地 commit 与 tag 已保留。完成 npm 登录后请执行 pnpm publish:npm 发布当前版本，再推送提交与 tag。')
-        process.exitCode = 1
-        return
-      }
-      try {
-        run(npmPublishCommand)
-        console.log(`✅ 已发布到 npm：https://www.npmjs.com/package/vite-plugin-dev-server-footer/v/${version}`)
-      }
-      catch (error) {
-        const message = error instanceof Error
-          ? error.message
-          : String(error)
-        console.error(`\n❌ npm 发布失败：${message}`)
-        console.error('本地 commit 与 tag 已保留，可修复登录/权限后手动重试：')
-        console.error(`  ${npmPublishCommand}`)
-        console.error(`  git push origin HEAD && git push origin ${tag}`)
-        printNpmPublishTroubleshooting(NPM_REGISTRY)
-        process.exitCode = 1
-        return
-      }
-    }
-    else {
-      console.log('⏭ 已跳过 npm 发布。推送 tag 后可由 GitHub Actions 使用 NPM_TOKEN 发布。')
-    }
-
-    const willPush = await confirm(rl, '\n是否将提交与 tag 推送到远程仓库 (origin)？')
-    if (willPush) {
-      console.log('\n▶ 推送到远程 ...')
-      try {
-        gitPush(tag)
-        console.log(`✅ 已推送 ${tag} 到 origin`)
-      }
-      catch (error) {
-        const message = error instanceof Error
-          ? error.message
-          : String(error)
-        console.error(`\n❌ 推送失败：${message}`)
-        console.error(`可稍后手动执行：git push origin HEAD && git push origin ${tag}`)
-        process.exitCode = 1
-      }
-    }
-    else {
-      console.log(`⏭ 已跳过推送。可稍后手动执行：git push origin HEAD && git push origin ${tag}`)
     }
   }
   finally {
@@ -197,10 +168,98 @@ async function main() {
   }
 }
 
+function prepare(pkg, original, release) {
+  const { version, tag, content } = release
+  const archive = `dist/${pkg.name}-${version}.tgz`
+  checkTree()
+  try {
+    writeFileSync(files[0], `${JSON.stringify({ ...pkg, version }, null, 2)}\n`)
+    writeFileSync(files[1], content)
+    for (const script of [
+      'lint',
+      'typecheck',
+      'test:run',
+      'build',
+      'check:package',
+    ])
+      run(`pnpm run ${script}`)
+    run(`pnpm pack --out ${archive}`)
+    if (git('status', '--porcelain', '--', ...files))
+      git('commit', '--only', '-m', `chore(release): 发布 ${tag}`, '-m', '更新版本号和变更日志。', '--', ...files)
+  }
+  catch (error) {
+    files.forEach((file, index) => writeFileSync(file, original[index]))
+    throw error
+  }
+  return archive
+}
+
+function deliver(release, archive) {
+  const { ref, tag, local, remote, branch, distTag, publish, push } = release
+  const head = git('rev-parse', 'HEAD')
+  // 原子替换轻量标签，旧值不符时拒绝覆盖，不留下标签缺失的窗口。
+  git('update-ref', ref, head, local)
+  console.log(`本地 ${tag} → ${head}，包文件 ${archive}`)
+  const upload = `npm publish ./${archive} --registry ${registry} --access public --tag ${distTag}`
+  const args = [
+    'push',
+    '--atomic',
+    `--force-with-lease=${ref}:${remote}`,
+    'origin',
+    `${head}:refs/heads/${branch}`,
+    `${head}:${ref}`,
+  ]
+  const retryPush = `git ${args.map(arg => /^[\w./:=+-]+$/.test(arg)
+    ? arg
+    : `'${arg.replaceAll('\'', '\'\'')}'`).join(' ')}`
+  if (publish) {
+    try {
+      run(upload)
+    }
+    catch (error) {
+      console.error('npm 上传失败或结果未知。请先查询，只有版本不存在时才重试上传：')
+      console.error(`npm view ${release.pkgName}@${release.version} version --registry ${registry}`)
+      console.error(upload)
+      if (push)
+        console.error(`确认 npm 发布成功后再推送：\n${retryPush}`)
+      throw error
+    }
+  }
+  if (push) {
+    try {
+      git(...args)
+    }
+    catch (error) {
+      console.error(`推送失败，请在 PowerShell 中重试，无需重复发布 npm：\n${retryPush}`)
+      throw error
+    }
+  }
+}
+
+async function main() {
+  checkTree()
+  const original = files.map(file => readFileSync(file, 'utf8'))
+  const pkg = JSON.parse(original[0])
+  if (!/^[a-z0-9-]+$/.test(pkg.name))
+    throw new Error('无法识别本仓库的 npm 包名。')
+  const release = await plan(pkg, original[1])
+  if (!release) {
+    console.log('已取消，未修改仓库。')
+    return
+  }
+  let archive
+  try {
+    archive = prepare(pkg, original, release)
+  }
+  catch (error) {
+    console.error(`准备失败，已保留原版本与变更日志。修复后重试：pnpm release ${release.version}`)
+    throw error
+  }
+  deliver(release, archive)
+  console.log(`已完成 ${release.tag} 的发布计划。`)
+}
+
 main().catch((error) => {
-  const message = error instanceof Error
-    ? error.message
-    : String(error)
-  console.error(`\n❌ 发布失败：${message}`)
+  console.error(`发布失败：${error.message}`)
   process.exitCode = 1
 })

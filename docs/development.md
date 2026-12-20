@@ -35,8 +35,7 @@ pnpm check:package    # publint + attw（esm-only profile）
 | `pnpm test:coverage` | 运行测试并生成覆盖率（`coverage/`，被忽略） |
 | `pnpm lint:fix` | 自动修复 ESLint 问题 |
 | `pnpm validate:commit-policy --ref HEAD` | 校验当前 HEAD 提交信息 |
-| `pnpm release` / `pnpm release:github` | 交互式发布，见 [releasing.md](./releasing.md) |
-| `pnpm publish:npm` | 将当前版本发布到 npm（不修改版本号） |
+| `pnpm release` | 本地交互式发布，见 [releasing.md](./releasing.md) |
 
 `prepare` 脚本会在当前包是 Git 仓库根目录时安装 `commit-msg` 钩子；钩子调用 `scripts/validate-commit-policy.mjs`，要求提交信息符合 Conventional Commits 且标题/正文包含中文。若已有自定义 `commit-msg` 钩子，脚本会跳过安装。
 
@@ -57,11 +56,7 @@ pnpm check:package    # publint + attw（esm-only profile）
 │  └─ integration.test.ts # 真实 Vite 开发/预览服务器集成测试
 ├─ scripts/
 │  ├─ compat-check.mjs          # 针对指定 Vite 版本的兼容性验证脚本（CI 使用）
-│  ├─ publish.mjs               # 本地 npm 发布
-│  ├─ release.mjs               # 本地完整发布
-│  ├─ release-github.mjs        # GitHub Actions 发布入口
-│  ├─ release-lib.mjs           # 发布共享逻辑
-│  ├─ extract-release-notes.mjs # 从 CHANGELOG 提取 Release 正文
+│  ├─ release.mjs               # 本地交互式发布
 │  ├─ install-git-hooks.mjs     # 安装 commit-msg 钩子
 │  └─ validate-commit-policy.mjs
 ├─ playground/           # Vue 3 演练场（pnpm workspace 子包，不随 npm 包发布）
@@ -69,7 +64,7 @@ pnpm check:package    # publint + attw（esm-only profile）
 │  ├─ vite.config.ts     # 使用本地 vite-plugin-dev-server-footer
 │  └─ README.md          # 启动方式与观察项
 ├─ docs/                # 使用、API、开发、发布文档
-├─ .github/workflows/   # ci.yml（Node/Vite 矩阵）与 release.yml
+├─ .github/workflows/   # ci.yml（Node/Vite 矩阵）
 ├─ dist/                # 构建产物（被忽略，发布时生成）
 ├─ CHANGELOG.md         # 由发布脚本维护
 ├─ CONTRIBUTING.md
@@ -202,7 +197,7 @@ node compat-check.mjs
 - `docs/usage.md`：完整场景示例与行为说明。
 - `docs/api.md`：导出与类型参考。
 - `docs/development.md`：本文档。
-- `docs/releasing.md`：版本、发布、CI 与回滚流程。
+- `docs/releasing.md`：本地发布、标签替换与失败重试。
 - `CHANGELOG.md`：由发布脚本生成，不要手动修改历史条目顺序。
 
 文档中的代码示例需要与实现保持一致；修改选项、导出、默认值或兼容范围时请同步更新对应文档。

@@ -77,4 +77,4 @@ CI 还会运行：
 
 ## 发布
 
-版本、CHANGELOG、npm 与 GitHub Release 由维护者按 [docs/releasing.md](./docs/releasing.md) 执行。贡献者无需修改 `package.json` 版本或 `CHANGELOG.md`。
+维护者使用 [pnpm release](./docs/releasing.md) 在本地更新版本、生成变更日志、发布 npm 包并推送 Git 标签。贡献者无需修改 `package.json` 版本或 `CHANGELOG.md`。
