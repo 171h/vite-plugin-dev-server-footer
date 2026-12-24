@@ -103,6 +103,8 @@ export interface FooterOutput {
   columns?: number
   /** 底层文件描述符；存在时用于 Ctrl+C / 进程退出时的同步清理，避免异步 TTY 写入来不及刷出。 */
   fd?: number
+  /** 已写入的字节数；用于检测日志输出后是否需要恢复底部区域。 */
+  bytesWritten?: number
   write: (chunk: string) => unknown
   on?: (event: 'resize', listener: () => void) => unknown
   off?: (event: 'resize', listener: () => void) => unknown

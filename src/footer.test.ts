@@ -1,6 +1,7 @@
 // 文件说明：状态栏渲染与终端生命周期测试：文案、颜色、宽度截断、TTY/CI、滚动区域、resize 与恢复。
 
 import type { FooterStatus } from './types'
+import { Buffer } from 'node:buffer'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -176,6 +177,51 @@ describe('displayWidth', () => {
 })
 
 describe('createTerminalFooter 固定区域生命周期', () => {
+  it('连续日志和清屏后恢复滚动区域，空闲和停止后不再写入', () => {
+    vi.useFakeTimers()
+    const stdout = Object.assign(new FakeFooterOutput(), { bytesWritten: 0 })
+    const write = stdout.write.bind(stdout)
+    stdout.write = (chunk) => {
+      stdout.bytesWritten += Buffer.byteLength(chunk)
+      return write(chunk)
+    }
+    const render = vi.fn((columns: number) => buildFooterLines(createStatus(), { columns, color: false }))
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      color: true,
+      render,
+    })
+    try {
+      footer.start()
+      stdout.write(`${ESC}[r${ESC}[2J${'log\n'.repeat(100)}`)
+      stdout.clearOutput()
+      vi.advanceTimersByTime(1000)
+      expect(stdout.writes).toHaveLength(1)
+      expect(stdout.output()).toContain(`${ESC}[1;19r${ESC}[20;1H${ESC}[2K  my-app`)
+      expect(stdout.output()).toMatch(/19d$/)
+      expect(render).toHaveBeenCalledTimes(1)
+
+      // 模拟终端改变尺寸但未发送 resize。
+      stdout.columns = 19
+      vi.advanceTimersByTime(200)
+      expect(footer.isActive()).toBe(false)
+      stdout.resize(24, 40)
+      expect(footer.isActive()).toBe(true)
+      expect(render).toHaveBeenLastCalledWith(39, true)
+      footer.stop()
+      stdout.clearOutput()
+      stdout.bytesWritten += 100
+      vi.advanceTimersByTime(1000)
+      expect(stdout.output()).toBe('')
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    finally {
+      footer.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('tTY 下把状态栏固定在最后 5 行，状态变化后刷新并保持日志滚动区', () => {
     const stdout = new FakeFooterOutput({ rows: 24, columns: 120 })
     let status = createStatus({

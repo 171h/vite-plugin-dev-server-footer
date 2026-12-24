@@ -101,10 +101,9 @@ pnpm check:package    # publint + attw（esm-only profile）
 `createTerminalFooter()` 的状态：
 
 - `running`：已调用 `start()` 且启用；`active`：当前确实绘制了区域。
-- 启动时若行数不足（`rows < 10`），保持 `running` 但不绘制；resize 到足够行数后自动绘制。
-- 缩小到不足 10 行时清理并暂停；重新放大后重建。
-- `stop()` 清理区域、恢复滚动范围并移除 resize 监听；重复调用安全。传入 `stop(true)` 时使用 `fd` 同步写出清理序列，供信号与 `exit` 路径在进程结束前刷出。
-- 只在状态文本变化时重绘，避免无意义写入。
+- 终端不足 10 行或 21 列时清理并暂停，保留 `running` 和尺寸监听，窗口恢复后重建。预留最后一列以避免触发换行。
+- 提供 `bytesWritten` 的流每 200 毫秒检查一次尺寸和写入计数。日志输出后重设滚动区域并重画缓存的 5 行，空闲时不写入。Windows 上还会尝试调用 Node 的可选方法 `_refreshSize()`，处理未收到 `resize` 的情况。
+- `stop()` 清理区域、恢复滚动范围并移除定时器和监听器。重复调用安全。传入 `stop(true)` 时使用 `fd` 同步写出清理序列，供信号与 `exit` 路径在进程结束前刷出。
 
 ### 事件与生命周期
 

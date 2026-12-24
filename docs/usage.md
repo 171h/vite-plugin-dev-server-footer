@@ -291,7 +291,7 @@ process.stdout.write(`${lines.join('\n')}\n`)
 | 交互式 TTY、非 CI、`TERM != dumb`、未设 `NO_COLOR` | 显示 | 彩色 | 滚动区域 + 光标保存/恢复 |
 | 交互式 TTY、`NO_COLOR` | 显示 | 无色 | 滚动区域 + 光标保存/恢复 |
 | CI / `TERM=dumb` / 非 TTY / 重定向 | 不显示 | — | 不写入任何内容 |
-| 终端行数 < 10 | 暂停 | — | 不写入；resize 到足够行数后自动绘制 |
+| 不足 10 行或 21 列 | 暂停 | — | 恢复到足够尺寸后自动绘制 |
 | `preview: false` | 预览不显示 | — | 不写入 |
 | `enabled: false` | 不显示 | — | 不写入 |
 | `vite build` | 不生效 | — | 无 |
@@ -299,7 +299,8 @@ process.stdout.write(`${lines.join('\n')}\n`)
 补充：
 
 - 状态栏固定占用最后 5 行；滚动区域为 `1..(rows - 5)`。日志不会覆盖状态栏首行。
-- `resize` 会先清理旧位置，再按新尺寸重建；缩小到不足 10 行时暂停，恢复后重建。
+- `resize` 会先清理旧位置，再按新尺寸重建。绘制时保留末列，避免右下角自动换行。
+- 插件每 200 毫秒检查一次标准输出和同一进程的交互式标准错误。有新输出时恢复滚动区域并重画缓存的状态栏，空闲时不重复写入。手动翻看终端历史时，终端自行控制显示内容，回到最新输出后才能看到实时状态栏。
 - 服务器关闭、Ctrl+C 等终止信号、`process` 的 `exit` 事件或 Vite 重启时清除状态栏并恢复滚动区域；同一输出流后启动的状态栏会接管，旧服务器关闭不会清除新状态栏。
 - 插件会监听 `SIGINT`、`SIGTERM`、`SIGHUP`（Windows 还包含 `SIGBREAK`）：收到信号时先同步清除状态栏并移除自身监听；若没有其它处理器，再按默认行为重新触发该信号，保持 Ctrl+C 的中断退出语义。若存在其它处理器，则由它们继续决定进程是否退出。
 - `stdout.isTTY` 为 `undefined`（某些自定义流）按非 TTY 处理。
@@ -309,7 +310,7 @@ process.stdout.write(`${lines.join('\n')}\n`)
 1. **终端是否 TTY？** 用 `node -e "console.log(process.stdout.isTTY)"` 确认；管道、日志重定向、CI 并非 TTY。
 2. **环境变量？** 检查 `CI`、`TERM=dumb`、`NO_COLOR`。
 3. **`clearScreen` 是否被其它配置覆盖？** 若在别处设置了 `clearScreen: true` 或自定义 logger 调用清屏，状态栏可能在启动横幅或首次更新时被擦除。
-4. **终端行数是否足够？** 少于 10 行时不绘制；增大窗口后会自动恢复。
+4. **终端尺寸是否足够？** 小于 10 行或 21 列时暂停绘制，增大窗口后会自动恢复。
 5. **预览被禁用？** 检查 `preview: false` 与 `configurePreviewServer` 是否被其它插件包装/替换。
 6. **Vite 版本是否在支持范围？** 见 README 的“兼容性”。
 7. **HMR 计数**：确认修改的是被 Vite 加载的源码；`ignoreUpdate` 或默认忽略规则可能跳过文件；检查 Vite 自身是否输出了 `hmr update` 日志。

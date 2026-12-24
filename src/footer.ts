@@ -24,6 +24,8 @@ const ANSI_ALL = new RegExp(`${ESC}\\[[0-9;]*m`, 'g')
 /** 状态栏固定占用 5 行。 */
 export const FOOTER_HEIGHT = 5
 const MIN_ROWS_MARGIN = 5
+// buildFooterLines 至少使用 20 列。预留末列，避免右下角自动换行。
+const MIN_COLUMNS = 21
 
 interface TerminalFooterOptions {
   stdout: FooterOutput
@@ -223,9 +225,19 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
   let active = false
   let footerTop = 2
   let lastText = ''
+  let frame = ''
+  let timer: ReturnType<typeof setInterval> | undefined
+
+  // 不改写全局流的 write。仅在有其它输出的时间片里修复可能被擦除的区域。
+  const stderr = stdout === process.stdout && process.stderr.isTTY
+    ? process.stderr
+    : undefined
+  const bytesWritten = (): number => (stdout.bytesWritten ?? 0) + (stderr?.bytesWritten ?? 0)
+  let lastBytes = 0
 
   const write = (text: string): void => {
     stdout.write(text)
+    lastBytes = bytesWritten()
   }
 
   // Windows 下 TTY 的 stdout.write 是异步的，进程被 Ctrl+C 终止或触发 exit 时可能来不及刷出；
@@ -250,7 +262,8 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
     lastText = ''
     // CSI r 会把光标移到左上角，因此先恢复滚动范围，再定位并擦除面板。
     // 调整窗口时保留日志位置；退出时让 shell 从腾出的第一行开始写入。
-    const erase = `${ESC}[r${ESC}[${footerTop};1H${ESC}[J`
+    const top = Math.max(1, Math.min(footerTop, (stdout.rows ?? rows) - height + 1))
+    const erase = `${ESC}[r${ESC}[${top};1H${ESC}[J`
     const sequence = running
       ? `${ESC}7${erase}${ESC}8`
       : `${erase}${ESC}[?25h`
@@ -260,31 +273,39 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
       write(sequence)
   }
 
-  function draw(force = false): void {
+  function repaint(): void {
+    // 设置滚动区会复位光标。恢复日志列后重新定位到日志末行，即使原光标已落入面板也能恢复。
+    const bottom = footerTop - 1
+    write(`${ESC}7${ESC}[1;${bottom}r${frame}${ESC}8${ESC}[${bottom}d`)
+  }
+
+  function draw(initial = false): void {
     if (!active)
       return
-    const lines = options.render(columns, color).slice(0, height)
+    const lines = options.render(columns - 1, color).slice(0, height)
     while (lines.length < height)
       lines.push('')
     const text = lines.join('\n')
-    if (!force && text === lastText)
+    if (!initial && text === lastText)
       return
     lastText = text
-    let output = `${ESC}7`
+    frame = ''
     for (let index = 0; index < height; index += 1)
-      output += `${ESC}[${footerTop + index};1H${ESC}[2K${lines[index] ?? ''}`
-    output += `${ESC}8`
-    write(output)
+      frame += `${ESC}[${footerTop + index};1H${ESC}[2K${lines[index] ?? ''}`
+    if (initial) {
+      const bottom = footerTop - 1
+      write(`${ESC}[1;${bottom}r${ESC}[${bottom};1H${ESC}7${frame}${ESC}8`)
+    }
+    else {
+      repaint()
+    }
   }
 
   function applyRegion(): void {
-    // 滚动区域只覆盖日志区（1..rows-5），状态栏占用最后 5 行，日志滚动不会覆盖状态栏首行。
-    const bottom = Math.max(1, rows - height)
-    footerTop = bottom + 1
+    if (rows < height + MIN_ROWS_MARGIN || columns < MIN_COLUMNS)
+      return
+    footerTop = rows - height + 1
     active = true
-    lastText = ''
-    write(`${ESC}[1;${bottom}r`)
-    write(`${ESC}[${bottom};1H`)
     draw(true)
   }
 
@@ -295,8 +316,18 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
       clearRegion()
     rows = stdout.rows ?? rows
     columns = stdout.columns ?? columns
-    if (rows >= height + MIN_ROWS_MARGIN)
-      applyRegion()
+    applyRegion()
+  }
+
+  // Windows 控制台的输入回显可能把光标推进面板。先回到日志区，再让 Vite 输出快捷键结果。
+  const stdin = process.platform === 'win32' && stdout === process.stdout && process.stdin.isTTY
+    ? process.stdin
+    : undefined
+  function onInput(chunk: string | Uint8Array): void {
+    if (active && /[\r\n]/.test(String(chunk))) {
+      const bottom = footerTop - 1
+      write(`${ESC}[1;${bottom}r${ESC}[${bottom};1H\n${ESC}7${frame}${ESC}8`)
+    }
   }
 
   function start(): void {
@@ -306,14 +337,29 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
     rows = stdout.rows ?? rows
     columns = stdout.columns ?? columns
     stdout.on?.('resize', onResize)
-    if (rows >= height + MIN_ROWS_MARGIN)
-      applyRegion()
+    stdin?.prependListener('data', onInput)
+    applyRegion()
+    if (stdout.bytesWritten !== undefined) {
+      timer = setInterval(() => {
+        // Windows 下未读取 stdin 时可能收不到 resize，getWindowSize() 也只返回缓存值。
+        // Node 的可选刷新方法会更新 rows/columns 并在尺寸确实变化时触发 resize。
+        if (process.platform === 'win32' && stdout === process.stdout && !process.stdout.destroyed)
+          (stdout as FooterOutput & { _refreshSize?: () => void })._refreshSize?.()
+        if ((stdout.rows ?? rows) !== rows || (stdout.columns ?? columns) !== columns)
+          onResize()
+        else if (active && bytesWritten() !== lastBytes)
+          repaint()
+      }, 200)
+      timer.unref()
+    }
   }
 
   function stop(immediate = false): void {
     if (!running)
       return
     running = false
+    clearInterval(timer)
+    stdin?.off('data', onInput)
     stdout.off?.('resize', onResize)
     clearRegion(immediate)
   }
@@ -321,11 +367,6 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
   function refresh(): void {
     if (!running)
       return
-    if (!active) {
-      if (rows >= height + MIN_ROWS_MARGIN)
-        applyRegion()
-      return
-    }
     draw()
   }
 
