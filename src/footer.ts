@@ -276,7 +276,10 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
   function repaint(): void {
     // 设置滚动区会复位光标。恢复日志列后重新定位到日志末行，即使原光标已落入面板也能恢复。
     const bottom = footerTop - 1
-    write(`${ESC}7${ESC}[1;${bottom}r${frame}${ESC}8${ESC}[${bottom}d`)
+    // 先在屏幕末行执行 IND。正常时末行在滚动区外，光标不动。
+    // 若日志重置了滚动区，IND 会将整屏上滚 5 行，为面板腾出空间，保留最新日志。
+    const reserve = `${ESC}[${rows};1H${`${ESC}D`.repeat(height)}`
+    write(`${ESC}7${reserve}${ESC}[1;${bottom}r${frame}${ESC}8${ESC}[${bottom}d`)
   }
 
   function draw(initial = false): void {

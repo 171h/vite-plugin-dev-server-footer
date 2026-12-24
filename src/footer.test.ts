@@ -5,6 +5,7 @@ import { Buffer } from 'node:buffer'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import xterm from '@xterm/headless'
 import { describe, expect, it, vi } from 'vitest'
 import { buildFooterLines, createTerminalFooter, displayWidth } from './footer'
 import { enLabels, zhCNLabels } from './labels'
@@ -177,6 +178,52 @@ describe('displayWidth', () => {
 })
 
 describe('createTerminalFooter 固定区域生命周期', () => {
+  it('重置滚动区后保留终端历史中的全部日志，正常重绘不滚动面板', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval'],
+    })
+    const term = new xterm.Terminal({
+      cols: 100,
+      rows: 24,
+      convertEol: true,
+      allowProposedApi: true,
+    })
+    const stdout = Object.assign(new FakeFooterOutput(), { bytesWritten: 0 })
+    stdout.write = (chunk) => {
+      stdout.bytesWritten += Buffer.byteLength(chunk)
+      term.write(chunk)
+      return true
+    }
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      render: () => ['footer'],
+    })
+    const logs = Array.from({ length: 30 }, (_, i) => `L${i + 1}`)
+    try {
+      footer.start()
+      stdout.write(`${ESC}[r${ESC}[2J${ESC}[H${logs.join('\n')}\n`)
+      for (const next of ['', 'L31']) {
+        if (next) {
+          logs.push(next)
+          stdout.write(`${next}\n`)
+        }
+        vi.advanceTimersByTime(200)
+        await new Promise<void>(resolve => term.write('', resolve))
+        const buffer = term.buffer.active
+        const lines = Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true))
+        expect(lines.filter(Boolean)).toEqual([...logs, 'footer'])
+        expect(lines.at(-7)).toBe(logs.at(-1))
+        expect(lines.at(-5)).toBe('footer')
+      }
+    }
+    finally {
+      footer.stop()
+      term.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('连续日志和清屏后恢复滚动区域，空闲和停止后不再写入', () => {
     vi.useFakeTimers()
     const stdout = Object.assign(new FakeFooterOutput(), { bytesWritten: 0 })
