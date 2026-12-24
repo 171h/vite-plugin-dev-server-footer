@@ -178,6 +178,128 @@ describe('displayWidth', () => {
 })
 
 describe('createTerminalFooter 固定区域生命周期', () => {
+  it.each([
+    ['轮询前缩放', 'resize', 30, true],
+    ['轮询前停止', 'stop', 30, true],
+    ['轮询前立即停止', 'exit', 30, true],
+    ['只重置滚动区', 'refresh', 8, false],
+    ['跨块重置并连续输出', 'split', 30, false],
+    ['绕过输出流后缩放', 'direct', 30, true],
+  ] as const)('%s 时保留每一行日志且没有残留面板', async (_, action, count, clear) => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval'],
+    })
+    const term = new xterm.Terminal({
+      cols: 100,
+      rows: 24,
+      convertEol: true,
+      allowProposedApi: true,
+    })
+    const stdout = Object.assign(new FakeFooterOutput(), { bytesWritten: 0 })
+    const write = (chunk: string) => {
+      stdout.bytesWritten += Buffer.byteLength(chunk)
+      term.write(chunk)
+      return true
+    }
+    stdout.write = write
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      render: () => ['footer', 'url', 'hmr', 'info', 'hint'],
+    })
+    const logs = Array.from({ length: count }, (_, i) => `L${i + 1}`)
+    const flush = () => new Promise<void>(resolve => term.write('', resolve))
+    try {
+      footer.start()
+      const body = `${clear
+        ? `${ESC}[2J${ESC}[H`
+        : ''}${logs.join('\n')}\n`
+      if (action === 'split') {
+        stdout.write(`${ESC}[`)
+        stdout.write(`r${body}`)
+      }
+      else if (action === 'direct') {
+        write(`${ESC}[r${body}`)
+      }
+      else {
+        stdout.write(`${ESC}[r${body}`)
+      }
+      await flush()
+      if (action === 'resize' || action === 'direct') {
+        term.resize(102, 24)
+        stdout.resize(24, 102)
+      }
+      else if (action === 'stop' || action === 'exit') {
+        footer.stop(action === 'exit')
+      }
+      else {
+        vi.advanceTimersByTime(200)
+      }
+      await flush()
+      const buffer = term.buffer.active
+      const lines = Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true))
+      const expected = action === 'stop' || action === 'exit'
+        ? []
+        : ['footer', 'url', 'hmr', 'info', 'hint']
+      expect(lines.filter(Boolean)).toEqual([
+        ...logs,
+        ...expected,
+      ])
+      if (expected.length)
+        expect(lines.slice(-5)).toEqual(expected)
+    }
+    finally {
+      footer.stop()
+      term.dispose()
+      vi.useRealTimers()
+    }
+    expect(stdout.write).toBe(write)
+  })
+
+  it('保护跨块字节流时保留回调、背压、非全屏滚动区和后装的写入方法', () => {
+    const chunks: Array<string | Uint8Array> = []
+    const original = (chunk: string | Uint8Array, callback?: () => void) => {
+      chunks.push(chunk)
+      callback?.()
+      return false
+    }
+    const stdout = { write: original, rows: 24, columns: 100 }
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      render: () => ['footer'],
+    })
+    footer.start()
+    try {
+      const other = Buffer.from(`${ESC}[2;12r`)
+      expect(stdout.write(other)).toBe(false)
+      expect(chunks.at(-1)).toBe(other)
+      const callback = vi.fn()
+      stdout.write(Buffer.from(`${ESC}[1;`))
+      const raw = Buffer.from([0xE6, 0x97])
+      const end = Buffer.concat([
+        Buffer.from('24r'),
+        raw,
+      ])
+      expect(stdout.write(end, callback)).toBe(false)
+      expect(callback).toHaveBeenCalledOnce()
+      expect(chunks.at(-1)).toEqual(Buffer.concat([
+        Buffer.from(`24r${ESC}[1;19r${ESC}[19;1H`),
+        raw,
+      ]))
+      const guarded = stdout.write
+      const later = (chunk: string | Uint8Array) => guarded(chunk)
+      stdout.write = later
+      footer.stop()
+      expect(stdout.write).toBe(later)
+      stdout.write(`${ESC}[r`)
+      expect(chunks.at(-1)).toBe(`${ESC}[r`)
+    }
+    finally {
+      footer.stop()
+    }
+  })
+
   it('重置滚动区后保留终端历史中的全部日志，正常重绘不滚动面板', async () => {
     vi.useFakeTimers({
       toFake: ['setInterval', 'clearInterval'],
@@ -338,6 +460,7 @@ describe('createTerminalFooter 固定区域生命周期', () => {
 
     stdout.clearOutput()
     stdout.resize(8, 100)
+    expect(Object.hasOwn(stdout, 'write')).toBe(false)
     expect(footer.isActive()).toBe(false)
     expect(stdout.output()).toContain(`${ESC}[r`)
 
