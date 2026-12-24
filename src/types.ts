@@ -134,7 +134,7 @@ export interface DevServerFooterOptions {
    * 追加到“本地地址”行的额外 URL 条目，可带标签（例如 API 文档地址）。
    */
   endpoints?: FooterEndpoint[] | ((context: FooterContext) => FooterEndpoint[])
-  /** 是否同时展示 `resolvedUrls.network` 中的网络地址，默认 false。 */
+  /** 是否展示全部网络地址，默认 false。没有本地地址时始终显示首个网络地址。 */
   includeNetworkUrls?: boolean
   /** 热更新引擎名称，默认 `Vite HMR`。 */
   hmrLabel?: string

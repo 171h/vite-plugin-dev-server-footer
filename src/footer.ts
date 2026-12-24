@@ -40,6 +40,7 @@ interface TerminalFooter {
   stop: (immediate?: boolean) => void
   refresh: () => void
   isActive: () => boolean
+  showsUrl: (url: string) => boolean
 }
 
 function paint(text: string, code: string, color: boolean): string {
@@ -378,5 +379,6 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
     stop,
     refresh,
     isActive: () => active,
+    showsUrl: url => active && stripAnsi(lastText.split('\n')[1] ?? '').split(' ').includes(url),
   }
 }

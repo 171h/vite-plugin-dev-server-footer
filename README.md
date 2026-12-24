@@ -73,7 +73,7 @@ export default defineConfig({
 })
 ```
 
-设置 `replaceViteOutput: true` 后，状态栏可见时会替代 Vite CLI 的启动横幅、地址列表与快捷键提示。警告、报错和 HMR 日志照常显示。在开发模式下可输入 `u` 并回车，再次查看完整地址。
+设置 `replaceViteOutput: true` 后，状态栏可见时会替代 Vite CLI 的启动横幅、地址列表与快捷键提示。未在状态栏完整显示的地址、警告、报错和 HMR 日志照常输出。在开发模式下可输入 `u` 并回车，再次查看完整地址。
 
 ## 输出说明
 
@@ -121,7 +121,7 @@ export interface DevServerFooterOptions {
 | `title` | 自动生成 | 字符串或 `(context) => string`，完全自定义标题行 |
 | `info` | `[]`（另有默认 `mode`/`base`） | 追加到“基本信息”行；字符串数组或 `(context) => string[]` |
 | `endpoints` | `[]` | 追加到地址行的额外 URL 条目：`{ label?: string, url: string }[]` 或回调 |
-| `includeNetworkUrls` | `false` | 是否把 `resolvedUrls.network` 以 `Network <url>` 形式追加到地址行 |
+| `includeNetworkUrls` | `false` | 是否显示全部网络地址。没有本地地址时始终显示首个网络地址 |
 | `hmrLabel` | `'Vite HMR'` | 热更新引擎名称，例如可改为 `'Vite HMR (client)'` |
 | `hint` | 内置英文/中文开发提示 | 覆盖开发模式底部提示 |
 | `previewHint` | 内置英文/中文预览提示 | 覆盖预览模式底部提示 |

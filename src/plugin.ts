@@ -177,19 +177,19 @@ function toInfoList(value: string[]): string[] {
 
 // Vite CLI 在同一轮调用中依次打印横幅、地址和快捷键提示。
 // 首次地址输出结束后立即还原 info，保留用户随后按 u 查询地址的行为。
-function replaceStartupOutput(logger: Logger, isActive: () => boolean): () => void {
+function replaceStartupOutput(logger: Logger, isActive: () => boolean, showsUrl: (url: string) => boolean): () => void {
   const original = logger.info
   let restoring = false
   const info: Logger['info'] = (message, options) => {
     const line = stripVTControlCharacters(message).trim()
     const banner = /^VITE v\S+(?:\s+\S+)?(?:\s+ready in \d+ ms)?$/.test(line)
-    const address = /^➜\s+(?:Local|Network):\s+(?:https?:\/\/|use --host to expose$)/.test(line)
+    const address = /^➜\s+(?:Local|Network):\s+(?:(https?:\/\/\S+)(?:\s+(?:\S.*)?)?|use --host to expose)$/.exec(line)
     const hint = /^➜\s+press h(?: \+ enter)? to show help$/.test(line)
     if ((address || hint) && !restoring) {
       restoring = true
       queueMicrotask(restore)
     }
-    if (!isActive() || !(banner || address || hint))
+    if (!isActive() || !(banner || address || hint) || (address?.[1] && !showsUrl(address[1])))
       original.call(logger, message, options)
   }
   function restore(): void {
@@ -263,8 +263,11 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
 
     const resolveEndpoints = (context: FooterContext): FooterEndpoint[] => {
       const endpoints: FooterEndpoint[] = state.localUrls.map(url => ({ url }))
+      // 绑定指定网卡时 Vite 可能只提供 network，此时首个网络地址就是主访问地址。
       if (options.includeNetworkUrls)
         endpoints.push(...state.networkUrls.map(url => ({ label: labels.networkLabel, url })))
+      else if (!endpoints.length && state.networkUrls[0])
+        endpoints.push({ label: labels.networkLabel, url: state.networkUrls[0] })
       const extra = typeof options.endpoints === 'function'
         ? options.endpoints(context)
         : options.endpoints ?? []
@@ -395,13 +398,13 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
       const resolved = server.resolvedUrls
       const local = normalizeUrls(resolved?.local)
       const network = normalizeUrls(resolved?.network)
-      if (local.length > 0) {
+      if (local.length > 0 || network.length > 0) {
         state.localUrls = local
         state.networkUrls = network
         return
       }
       // Vite 预览服务器在 listening 事件之后才填充 resolvedUrls；先使用配置端口，稍后同步实际地址。
-      if (state.phase === 'ready' && state.localUrls.length === 0) {
+      if (state.phase === 'ready' && state.localUrls.length === 0 && state.networkUrls.length === 0) {
         const configuredPort = isPreview
           ? server.config.preview?.port
           : server.config.server?.port
@@ -411,6 +414,13 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
         state.localUrls = [`http://localhost:${port}/`]
         state.networkUrls = []
       }
+    }
+
+    const refreshUrls = (): void => {
+      const { localUrls, networkUrls } = state
+      syncUrls()
+      if (localUrls.join('\n') !== state.localUrls.join('\n') || networkUrls.join('\n') !== state.networkUrls.join('\n'))
+        footer.refresh()
     }
 
     const onListening = (): void => {
@@ -423,10 +433,7 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
         const timer = setTimeout(() => {
           if (disposed)
             return
-          const before = state.localUrls.join('\n')
-          syncUrls()
-          if (state.localUrls.join('\n') !== before)
-            footer.refresh()
+          refreshUrls()
         }, delay)
         timer.unref?.()
         timerHandles.push(timer)
@@ -513,8 +520,13 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
     if (!isPreview)
       devController = controller
     footer.start()
-    if (options.replaceViteOutput && server.config.logger)
-      cleanupCallbacks.push(replaceStartupOutput(server.config.logger, footer.isActive))
+    if (options.replaceViteOutput && server.config.logger) {
+      cleanupCallbacks.push(replaceStartupOutput(server.config.logger, footer.isActive, (url) => {
+        // CLI 可能先于延迟同步定时器打印地址，先按实际监听结果更新面板。
+        refreshUrls()
+        return footer.showsUrl(normalizeUrl(url))
+      }))
+    }
     if (httpServer?.listening)
       onListening()
 
