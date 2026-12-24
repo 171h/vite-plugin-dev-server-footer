@@ -1,6 +1,6 @@
 // 文件说明：Vite 插件实现：读取 dev/preview 服务器实际地址，跟踪 HMR 连接与更新，并驱动固定底部状态栏生命周期。
 
-import type { Plugin } from 'vite'
+import type { Logger, Plugin } from 'vite'
 import type {
   DevServerFooterOptions,
   FooterContext,
@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { stripVTControlCharacters } from 'node:util'
 import { version as viteVersion } from 'vite'
 import { buildFooterLines, createTerminalFooter } from './footer'
 import { resolveFooterLabels } from './labels'
@@ -63,6 +64,7 @@ interface ServerLike {
     base: string
     server?: { port?: number }
     preview?: { port?: number }
+    logger?: Logger
   }
   resolvedUrls?: ResolvedUrlsLike | null
   httpServer?: HttpServerLike | null
@@ -171,6 +173,31 @@ function toEndpointList(value: FooterEndpoint[]): FooterEndpoint[] {
 
 function toInfoList(value: string[]): string[] {
   return value.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim())
+}
+
+// Vite CLI 在同一轮调用中依次打印横幅、地址和快捷键提示。
+// 首次地址输出结束后立即还原 info，保留用户随后按 u 查询地址的行为。
+function replaceStartupOutput(logger: Logger, isActive: () => boolean): () => void {
+  const original = logger.info
+  let restoring = false
+  const info: Logger['info'] = (message, options) => {
+    const line = stripVTControlCharacters(message).trim()
+    const banner = /^VITE v\S+(?:\s+\S+)?(?:\s+ready in \d+ ms)?$/.test(line)
+    const address = /^➜\s+(?:Local|Network):\s+(?:https?:\/\/|use --host to expose$)/.test(line)
+    const hint = /^➜\s+press h(?: \+ enter)? to show help$/.test(line)
+    if ((address || hint) && !restoring) {
+      restoring = true
+      queueMicrotask(restore)
+    }
+    if (!isActive() || !(banner || address || hint))
+      original.call(logger, message, options)
+  }
+  function restore(): void {
+    if (logger.info === info)
+      logger.info = original
+  }
+  logger.info = info
+  return restore
 }
 
 /**
@@ -486,6 +513,8 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
     if (!isPreview)
       devController = controller
     footer.start()
+    if (options.replaceViteOutput && server.config.logger)
+      cleanupCallbacks.push(replaceStartupOutput(server.config.logger, footer.isActive))
     if (httpServer?.listening)
       onListening()
 

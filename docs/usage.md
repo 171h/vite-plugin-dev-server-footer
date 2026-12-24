@@ -85,6 +85,7 @@
 | `hint` | `string` | 内置开发提示 | 覆盖开发模式底部提示 |
 | `previewHint` | `string` | 内置预览提示 | 覆盖预览模式底部提示 |
 | `preview` | `boolean` | `true` | 设为 `false` 完全关闭 `vite preview` 状态栏 |
+| `replaceViteOutput` | `boolean` | `false` | 状态栏可见时替代 Vite CLI 首次打印的启动横幅、地址列表和快捷键提示 |
 | `disableClearScreen` | `boolean` | `true` | 自动在 serve 阶段设置 `clearScreen: false`；设为 `false` 时保持 Vite 原有行为 |
 | `ignoreUpdate` | `(file, context) => boolean` | 忽略 `node_modules`、`.git` | 返回 `true` 时不计数；`file` 为绝对路径 |
 | `enabled` | `boolean` | 自动 | 显式启用/禁用；默认 `stdout.isTTY && !CI && TERM !== 'dumb'` |
@@ -203,6 +204,17 @@ devServerFooter({
 ```
 
 不传 `enabled` 时，非 TTY、`CI`、`TERM=dumb` 自动禁用。
+
+### 避免启动信息重复
+
+```ts
+devServerFooter({
+  replaceViteOutput: true,
+  includeNetworkUrls: true, // 需要在状态栏中同时显示局域网地址时开启
+})
+```
+
+该设置适用于开发和预览模式，保留警告、错误、HMR 日志及快捷键功能。插件只识别 Vite 标准启动文案。状态栏未启用或终端太小时，Vite 照常输出。在开发模式下输入 `u` 并回车可重新打印完整地址。
 
 ### 关闭预览或清屏行为
 

@@ -144,6 +144,8 @@ export interface DevServerFooterOptions {
   previewHint?: string
   /** 是否为 `vite preview` 启用状态栏，默认 true。 */
   preview?: boolean
+  /** 状态栏可见时替代 Vite CLI 启动横幅、地址与快捷键提示，默认 false。 */
+  replaceViteOutput?: boolean
   /**
    * 是否自动关闭 Vite 清屏（`clearScreen: false`），默认 true。
    * 关闭清屏可避免 Vite 启动横幅和 HMR 日志擦除底部状态栏；设为 false 时由使用方自行处理。

@@ -68,6 +68,7 @@ export interface DevServerFooterOptions {
   hint?: string
   previewHint?: string
   preview?: boolean
+  replaceViteOutput?: boolean
   disableClearScreen?: boolean
   ignoreUpdate?: (file: string, context: FooterContext) => boolean
   enabled?: boolean

@@ -7,6 +7,7 @@ export default defineConfig({
     vue(),
     devServerFooter({
       locale: 'zh-CN',
+      replaceViteOutput: true,
       includeNetworkUrls: true,
       endpoints: [
         { label: '插件文档', url: 'https://github.com/171h/vite-plugin-dev-server-footer' },

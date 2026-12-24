@@ -69,9 +69,11 @@ export default defineConfig({
 import { devServerFooter } from 'vite-plugin-dev-server-footer'
 
 export default defineConfig({
-  plugins: [devServerFooter({ locale: 'zh-CN' })],
+  plugins: [devServerFooter({ locale: 'zh-CN', replaceViteOutput: true })],
 })
 ```
+
+设置 `replaceViteOutput: true` 后，状态栏可见时会替代 Vite CLI 的启动横幅、地址列表与快捷键提示。警告、报错和 HMR 日志照常显示。在开发模式下可输入 `u` 并回车，再次查看完整地址。
 
 ## 输出说明
 
@@ -101,6 +103,7 @@ export interface DevServerFooterOptions {
   hint?: string
   previewHint?: string
   preview?: boolean
+  replaceViteOutput?: boolean
   disableClearScreen?: boolean
   ignoreUpdate?: (file: string, context: FooterContext) => boolean
   enabled?: boolean
@@ -123,6 +126,7 @@ export interface DevServerFooterOptions {
 | `hint` | 内置英文/中文开发提示 | 覆盖开发模式底部提示 |
 | `previewHint` | 内置英文/中文预览提示 | 覆盖预览模式底部提示 |
 | `preview` | `true` | 是否在 `vite preview` 中启用状态栏 |
+| `replaceViteOutput` | `false` | 状态栏可见时替代 Vite CLI 启动信息，支持开发和预览模式 |
 | `disableClearScreen` | `true` | 是否自动设置 `clearScreen: false`；设为 `false` 时保持 Vite 原有清屏行为 |
 | `ignoreUpdate` | 忽略 `node_modules`、`.git` | 返回 `true` 的文件变更不计入更新次数；参数为文件绝对路径与当前上下文 |
 | `enabled` | 自动判定 | 覆盖启用条件；默认仅当 `stdout.isTTY`、未设置 `CI` 且 `TERM !== 'dumb'` 时启用 |
