@@ -68,6 +68,7 @@ export interface DevServerFooterOptions {
   hint?: string
   previewHint?: string
   preview?: boolean
+  replaceViteOutput?: boolean
   disableClearScreen?: boolean
   ignoreUpdate?: (file: string, context: FooterContext) => boolean
   enabled?: boolean
@@ -172,6 +173,8 @@ interface FooterOutput {
   isTTY?: boolean
   rows?: number
   columns?: number
+  fd?: number
+  bytesWritten?: number
   write(chunk: string): unknown
   on?(event: 'resize', listener: () => void): unknown
   off?(event: 'resize', listener: () => void): unknown
@@ -179,6 +182,8 @@ interface FooterOutput {
 ```
 
 默认使用 `process.stdout`。仅当 `isTTY` 为真且未禁用（`CI`、`TERM=dumb`、`enabled: false`）时绘制；自定义流需要提供 `rows` / `columns` 以获得正确布局（缺省按 24 行 / 100 列处理）。
+
+自定义流可以提供随写入递增的 `bytesWritten`，让插件在日志输出后恢复滚动区域。省略时仅按状态变更和 `resize` 事件刷新。可选的 `fd` 用于退出时同步写入清理序列。
 
 ## 覆盖插件名称
 

@@ -1,9 +1,11 @@
 // 文件说明：状态栏渲染与终端生命周期测试：文案、颜色、宽度截断、TTY/CI、滚动区域、resize 与恢复。
 
 import type { FooterStatus } from './types'
+import { Buffer } from 'node:buffer'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import xterm from '@xterm/headless'
 import { describe, expect, it, vi } from 'vitest'
 import { buildFooterLines, createTerminalFooter, displayWidth } from './footer'
 import { enLabels, zhCNLabels } from './labels'
@@ -176,6 +178,219 @@ describe('displayWidth', () => {
 })
 
 describe('createTerminalFooter 固定区域生命周期', () => {
+  it.each([
+    ['轮询前缩放', 'resize', 30, true],
+    ['轮询前停止', 'stop', 30, true],
+    ['轮询前立即停止', 'exit', 30, true],
+    ['只重置滚动区', 'refresh', 8, false],
+    ['跨块重置并连续输出', 'split', 30, false],
+    ['绕过输出流后缩放', 'direct', 30, true],
+  ] as const)('%s 时保留每一行日志且没有残留面板', async (_, action, count, clear) => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval'],
+    })
+    const term = new xterm.Terminal({
+      cols: 100,
+      rows: 24,
+      convertEol: true,
+      allowProposedApi: true,
+    })
+    const stdout = Object.assign(new FakeFooterOutput(), { bytesWritten: 0 })
+    const write = (chunk: string) => {
+      stdout.bytesWritten += Buffer.byteLength(chunk)
+      term.write(chunk)
+      return true
+    }
+    stdout.write = write
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      render: () => ['footer', 'url', 'hmr', 'info', 'hint'],
+    })
+    const logs = Array.from({ length: count }, (_, i) => `L${i + 1}`)
+    const flush = () => new Promise<void>(resolve => term.write('', resolve))
+    try {
+      footer.start()
+      const body = `${clear
+        ? `${ESC}[2J${ESC}[H`
+        : ''}${logs.join('\n')}\n`
+      if (action === 'split') {
+        stdout.write(`${ESC}[`)
+        stdout.write(`r${body}`)
+      }
+      else if (action === 'direct') {
+        write(`${ESC}[r${body}`)
+      }
+      else {
+        stdout.write(`${ESC}[r${body}`)
+      }
+      await flush()
+      if (action === 'resize' || action === 'direct') {
+        term.resize(102, 24)
+        stdout.resize(24, 102)
+      }
+      else if (action === 'stop' || action === 'exit') {
+        footer.stop(action === 'exit')
+      }
+      else {
+        vi.advanceTimersByTime(200)
+      }
+      await flush()
+      const buffer = term.buffer.active
+      const lines = Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true))
+      const expected = action === 'stop' || action === 'exit'
+        ? []
+        : ['footer', 'url', 'hmr', 'info', 'hint']
+      expect(lines.filter(Boolean)).toEqual([
+        ...logs,
+        ...expected,
+      ])
+      if (expected.length)
+        expect(lines.slice(-5)).toEqual(expected)
+    }
+    finally {
+      footer.stop()
+      term.dispose()
+      vi.useRealTimers()
+    }
+    expect(stdout.write).toBe(write)
+  })
+
+  it('保护跨块字节流时保留回调、背压、非全屏滚动区和后装的写入方法', () => {
+    const chunks: Array<string | Uint8Array> = []
+    const original = (chunk: string | Uint8Array, callback?: () => void) => {
+      chunks.push(chunk)
+      callback?.()
+      return false
+    }
+    const stdout = { write: original, rows: 24, columns: 100 }
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      render: () => ['footer'],
+    })
+    footer.start()
+    try {
+      const other = Buffer.from(`${ESC}[2;12r`)
+      expect(stdout.write(other)).toBe(false)
+      expect(chunks.at(-1)).toBe(other)
+      const callback = vi.fn()
+      stdout.write(Buffer.from(`${ESC}[1;`))
+      const raw = Buffer.from([0xE6, 0x97])
+      const end = Buffer.concat([
+        Buffer.from('24r'),
+        raw,
+      ])
+      expect(stdout.write(end, callback)).toBe(false)
+      expect(callback).toHaveBeenCalledOnce()
+      expect(chunks.at(-1)).toEqual(Buffer.concat([
+        Buffer.from(`24r${ESC}[1;19r${ESC}[19;1H`),
+        raw,
+      ]))
+      const guarded = stdout.write
+      const later = (chunk: string | Uint8Array) => guarded(chunk)
+      stdout.write = later
+      footer.stop()
+      expect(stdout.write).toBe(later)
+      stdout.write(`${ESC}[r`)
+      expect(chunks.at(-1)).toBe(`${ESC}[r`)
+    }
+    finally {
+      footer.stop()
+    }
+  })
+
+  it('重置滚动区后保留终端历史中的全部日志，正常重绘不滚动面板', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval'],
+    })
+    const term = new xterm.Terminal({
+      cols: 100,
+      rows: 24,
+      convertEol: true,
+      allowProposedApi: true,
+    })
+    const stdout = Object.assign(new FakeFooterOutput(), { bytesWritten: 0 })
+    stdout.write = (chunk) => {
+      stdout.bytesWritten += Buffer.byteLength(chunk)
+      term.write(chunk)
+      return true
+    }
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      render: () => ['footer'],
+    })
+    const logs = Array.from({ length: 30 }, (_, i) => `L${i + 1}`)
+    try {
+      footer.start()
+      stdout.write(`${ESC}[r${ESC}[2J${ESC}[H${logs.join('\n')}\n`)
+      for (const next of ['', 'L31']) {
+        if (next) {
+          logs.push(next)
+          stdout.write(`${next}\n`)
+        }
+        vi.advanceTimersByTime(200)
+        await new Promise<void>(resolve => term.write('', resolve))
+        const buffer = term.buffer.active
+        const lines = Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true))
+        expect(lines.filter(Boolean)).toEqual([...logs, 'footer'])
+        expect(lines.at(-7)).toBe(logs.at(-1))
+        expect(lines.at(-5)).toBe('footer')
+      }
+    }
+    finally {
+      footer.stop()
+      term.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('连续日志和清屏后恢复滚动区域，空闲和停止后不再写入', () => {
+    vi.useFakeTimers()
+    const stdout = Object.assign(new FakeFooterOutput(), { bytesWritten: 0 })
+    const write = stdout.write.bind(stdout)
+    stdout.write = (chunk) => {
+      stdout.bytesWritten += Buffer.byteLength(chunk)
+      return write(chunk)
+    }
+    const render = vi.fn((columns: number) => buildFooterLines(createStatus(), { columns, color: false }))
+    const footer = createTerminalFooter({
+      stdout,
+      enabled: true,
+      color: true,
+      render,
+    })
+    try {
+      footer.start()
+      stdout.write(`${ESC}[r${ESC}[2J${'log\n'.repeat(100)}`)
+      stdout.clearOutput()
+      vi.advanceTimersByTime(1000)
+      expect(stdout.writes).toHaveLength(1)
+      expect(stdout.output()).toContain(`${ESC}[1;19r${ESC}[20;1H${ESC}[2K  my-app`)
+      expect(stdout.output()).toMatch(/19d$/)
+      expect(render).toHaveBeenCalledTimes(1)
+
+      // 模拟终端改变尺寸但未发送 resize。
+      stdout.columns = 19
+      vi.advanceTimersByTime(200)
+      expect(footer.isActive()).toBe(false)
+      stdout.resize(24, 40)
+      expect(footer.isActive()).toBe(true)
+      expect(render).toHaveBeenLastCalledWith(39, true)
+      footer.stop()
+      stdout.clearOutput()
+      stdout.bytesWritten += 100
+      vi.advanceTimersByTime(1000)
+      expect(stdout.output()).toBe('')
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    finally {
+      footer.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('tTY 下把状态栏固定在最后 5 行，状态变化后刷新并保持日志滚动区', () => {
     const stdout = new FakeFooterOutput({ rows: 24, columns: 120 })
     let status = createStatus({
@@ -245,6 +460,7 @@ describe('createTerminalFooter 固定区域生命周期', () => {
 
     stdout.clearOutput()
     stdout.resize(8, 100)
+    expect(Object.hasOwn(stdout, 'write')).toBe(false)
     expect(footer.isActive()).toBe(false)
     expect(stdout.output()).toContain(`${ESC}[r`)
 

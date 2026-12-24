@@ -55,6 +55,74 @@ function createPlugin(stdout: FakeFooterOutput, options: DevServerFooterOptions 
 }
 
 describe('配置钩子', () => {
+  it('默认保留 Vite 输出，开启替代时小窗口仍显示启动信息，关闭时还原 logger', () => {
+    const fixture = createFixture()
+    const stdout = new FakeFooterOutput({ rows: 8 })
+    const server = createFakeServer({ root: fixture.root })
+    const info = vi.fn()
+    const logger = { info }
+    Object.assign(server.config, { logger })
+    asHooks(createPlugin(stdout)).configureServer?.(server)
+    expect(logger.info).toBe(info)
+    server.close()
+
+    asHooks(createPlugin(stdout, { replaceViteOutput: true })).configureServer?.(server)
+    logger.info('  ➜  Local:   http://localhost:5173/')
+    expect(info).toHaveBeenCalledOnce()
+    server.close()
+    expect(logger.info).toBe(info)
+  })
+
+  it.each(['dev', 'preview'])('%s 同步仅有的网络地址，只过滤面板完整显示的地址', (command) => {
+    const fixture = createFixture()
+    const stdout = new FakeFooterOutput()
+    const server = createFakeServer({ root: fixture.root })
+    const info = vi.fn()
+    const logger = { info }
+    Object.assign(server.config, { logger })
+    const hooks = asHooks(createPlugin(stdout, { replaceViteOutput: true, includeNetworkUrls: true }))
+    if (command === 'preview')
+      hooks.configurePreviewServer?.(server)
+    else
+      hooks.configureServer?.(server)
+    try {
+      server.listen()
+      stdout.clearOutput()
+      const url = 'http://127.0.0.2:58081/'
+      server.resolvedUrls.network = [url]
+      logger.info(`  ➜  Network:  ${url}  Ethernet`)
+      expect(stdout.output()).toContain(url)
+      expect(stdout.output()).not.toContain('localhost')
+      expect(info).not.toHaveBeenCalled()
+      stdout.resize(24, 25)
+      logger.info(`  ➜  Network:  ${url}`)
+      expect(info).toHaveBeenCalledWith(expect.stringContaining(url), undefined)
+    }
+    finally {
+      server.close()
+    }
+  })
+
+  it('保留未列入状态栏的网络地址', () => {
+    const fixture = createFixture()
+    const stdout = new FakeFooterOutput()
+    const server = createFakeServer({ root: fixture.root })
+    const info = vi.fn()
+    const logger = { info }
+    Object.assign(server.config, { logger })
+    asHooks(createPlugin(stdout, { replaceViteOutput: true })).configureServer?.(server)
+    try {
+      server.listen(['http://localhost:5173/'], ['http://192.168.1.8:5173/'])
+      logger.info('  ➜  Local:  http://localhost:5173/')
+      logger.info('  ➜  Network:  http://192.168.1.8:5173/')
+      expect(info).toHaveBeenCalledOnce()
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('192.168.1.8'), undefined)
+    }
+    finally {
+      server.close()
+    }
+  })
+
   it('serve 阶段默认关闭 Vite 清屏，可通过 disableClearScreen 恢复', () => {
     const hooks = asHooks(devServerFooter())
     expect(hooks.config?.({}, { command: 'serve' })).toEqual({ clearScreen: false })

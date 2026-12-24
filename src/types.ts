@@ -103,6 +103,8 @@ export interface FooterOutput {
   columns?: number
   /** 底层文件描述符；存在时用于 Ctrl+C / 进程退出时的同步清理，避免异步 TTY 写入来不及刷出。 */
   fd?: number
+  /** 已写入的字节数；用于检测日志输出后是否需要恢复底部区域。 */
+  bytesWritten?: number
   write: (chunk: string) => unknown
   on?: (event: 'resize', listener: () => void) => unknown
   off?: (event: 'resize', listener: () => void) => unknown
@@ -132,7 +134,7 @@ export interface DevServerFooterOptions {
    * 追加到“本地地址”行的额外 URL 条目，可带标签（例如 API 文档地址）。
    */
   endpoints?: FooterEndpoint[] | ((context: FooterContext) => FooterEndpoint[])
-  /** 是否同时展示 `resolvedUrls.network` 中的网络地址，默认 false。 */
+  /** 是否展示全部网络地址，默认 false。没有本地地址时始终显示首个网络地址。 */
   includeNetworkUrls?: boolean
   /** 热更新引擎名称，默认 `Vite HMR`。 */
   hmrLabel?: string
@@ -142,6 +144,8 @@ export interface DevServerFooterOptions {
   previewHint?: string
   /** 是否为 `vite preview` 启用状态栏，默认 true。 */
   preview?: boolean
+  /** 状态栏可见时替代 Vite CLI 启动横幅、地址与快捷键提示，默认 false。 */
+  replaceViteOutput?: boolean
   /**
    * 是否自动关闭 Vite 清屏（`clearScreen: false`），默认 true。
    * 关闭清屏可避免 Vite 启动横幅和 HMR 日志擦除底部状态栏；设为 false 时由使用方自行处理。

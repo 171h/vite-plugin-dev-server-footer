@@ -2,8 +2,8 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { createServer, preview } from 'vite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createLogger, createServer, preview } from 'vite'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { devServerFooter } from './plugin'
 import { createViteFixture, FakeFooterOutput, waitFor } from './test-helpers'
 
@@ -22,6 +22,78 @@ afterEach(async () => {
 })
 
 describe('真实 Vite 集成', () => {
+  it.each(['dev', 'preview'])('%s 仅替代首次启动信息，保留诊断及后续手动查询地址', async (command) => {
+    const fixture = createViteFixture()
+    cleanups.push(fixture.cleanup)
+    mkdirSync(path.join(fixture.root, 'dist'))
+    const stdout = new FakeFooterOutput()
+    const logger = createLogger('silent')
+    const info = vi.fn()
+    logger.info = info
+    logger.warn = vi.fn()
+    logger.error = vi.fn()
+    const config = {
+      root: fixture.root,
+      configFile: false as const,
+      customLogger: logger,
+      plugins: [
+        devServerFooter({ stdout, enabled: true, replaceViteOutput: true }),
+      ],
+      server: { host: '127.0.0.1', port: 0 },
+      preview: { host: '127.0.0.1', port: 0 },
+    }
+    const server = command === 'preview'
+      ? await preview(config)
+      : await createServer(config)
+    cleanups.push(() => server.close())
+    if ('listen' in server)
+      await server.listen()
+    info.mockClear()
+    if (command === 'dev')
+      logger.info(`\n  ${ESC}[32mVITE v8.4.4${ESC}[0m  staging  ready in 123 ms\n`, { clear: true })
+    server.printUrls()
+    logger.info('  ➜  press h + enter to show help')
+    expect(info).not.toHaveBeenCalled()
+    logger.info('hmr update /src/main.ts', { timestamp: true })
+    logger.warn('warning')
+    logger.error('error')
+    expect(info).toHaveBeenCalledWith('hmr update /src/main.ts', { timestamp: true })
+    expect(logger.warn).toHaveBeenCalledWith('warning')
+    expect(logger.error).toHaveBeenCalledWith('error')
+    await Promise.resolve()
+    expect(logger.info).toBe(info)
+    server.printUrls()
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('Local'))
+  })
+
+  it('没有启动地址输出也会还原 logger，同端口重启后首次查询立即打印地址', async () => {
+    const fixture = createViteFixture()
+    cleanups.push(fixture.cleanup)
+    const logger = createLogger('silent')
+    const info = vi.fn()
+    logger.info = info
+    const stdout = new FakeFooterOutput()
+    const server = await createServer({
+      root: fixture.root,
+      configFile: false,
+      customLogger: logger,
+      plugins: [
+        devServerFooter({ stdout, enabled: true, replaceViteOutput: true }),
+      ],
+      server: { host: '127.0.0.1', port: 0 },
+    })
+    cleanups.push(() => server.close())
+    await server.listen()
+    await vi.waitFor(() => expect(logger.info).toBe(info))
+    const url = server.resolvedUrls?.local[0]
+    expect(url).toBeTruthy()
+    await server.restart()
+    expect(server.resolvedUrls?.local).toContain(url)
+    info.mockClear()
+    server.printUrls()
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('Local'))
+  })
+
   it('开发服务器底部显示实际地址、HMR 就绪与源码更新记录，关闭时恢复滚动区域', async () => {
     const fixture = createViteFixture()
     const stdout = new FakeFooterOutput({ rows: 30, columns: 120 })

@@ -8,6 +8,7 @@ import type {
   FooterRenderOptions,
   FooterStatus,
 } from './types'
+import { Buffer } from 'node:buffer'
 import { writeSync } from 'node:fs'
 import process from 'node:process'
 import { enLabels } from './labels'
@@ -24,6 +25,8 @@ const ANSI_ALL = new RegExp(`${ESC}\\[[0-9;]*m`, 'g')
 /** 状态栏固定占用 5 行。 */
 export const FOOTER_HEIGHT = 5
 const MIN_ROWS_MARGIN = 5
+// buildFooterLines 至少使用 20 列。预留末列，避免右下角自动换行。
+const MIN_COLUMNS = 21
 
 interface TerminalFooterOptions {
   stdout: FooterOutput
@@ -38,6 +41,7 @@ interface TerminalFooter {
   stop: (immediate?: boolean) => void
   refresh: () => void
   isActive: () => boolean
+  showsUrl: (url: string) => boolean
 }
 
 function paint(text: string, code: string, color: boolean): string {
@@ -202,6 +206,66 @@ export function buildFooterLines(status: FooterStatus, options: FooterRenderOpti
   return lines.map(line => truncateAnsi(line, columns))
 }
 
+// 日志可能在一次 write 中先重置滚动区再输出整屏内容，轮询时面板文字已混入日志。
+// 在 DECSTBM 复位后立即恢复边界。只记住跨块的控制序列前缀，不延迟任何写入。
+const fullRegion = new RegExp(`${ESC}\\[[01]?(?:;(\\d{0,6}))?r`, 'g')
+const partialRegion = new RegExp(`${ESC}(?:\\[[01]?(?:;\\d{0,6})?)?$`)
+
+function guardScrollRegion(stream: FooterOutput, rows: number): () => void {
+  const original = stream.write
+  const own = Object.hasOwn(stream, 'write')
+  const bottom = rows - FOOTER_HEIGHT
+  const region = `${ESC}[1;${bottom}r${ESC}[${bottom};1H`
+  let prefix = ''
+  let enabled = true
+
+  function protect(chunk: string | Uint8Array): string | Uint8Array {
+    if (!enabled)
+      return chunk
+    const hasEscape = typeof chunk === 'string'
+      ? chunk.includes(ESC)
+      : chunk instanceof Uint8Array && chunk.includes(27)
+    if (!prefix && !hasEscape)
+      return chunk
+    // latin1 按原始字节往返，避免破坏跨块的 UTF-8 字符。
+    const previous = prefix
+    const text = previous + (typeof chunk === 'string'
+      ? chunk
+      : Buffer.from(chunk).toString('latin1'))
+    prefix = partialRegion.exec(text)?.[0] ?? ''
+    const result = text.replace(fullRegion, (reset, end) => {
+      return !Number(end) || Number(end) === rows
+        ? reset + region
+        : reset
+    })
+    if (result === text)
+      return chunk
+    const part = result.slice(previous.length)
+    return typeof chunk === 'string'
+      ? part
+      : Buffer.from(part, 'latin1')
+  }
+
+  function guarded(this: FooterOutput, chunk: string | Uint8Array, ...args: unknown[]): unknown {
+    return Reflect.apply(original, this, [
+      protect(chunk),
+      ...args,
+    ])
+  }
+
+  Reflect.set(stream, 'write', guarded)
+  return () => {
+    // 其他工具可能在运行中接管 write，保留其包装并让旧保护失效。
+    enabled = false
+    if (stream.write !== guarded)
+      return
+    if (own)
+      stream.write = original
+    else
+      Reflect.deleteProperty(stream, 'write')
+  }
+}
+
 function isInteractive(output: FooterOutput, env: NodeJS.ProcessEnv): boolean {
   return Boolean(output.isTTY) && !env.CI && env.TERM !== 'dumb'
 }
@@ -223,9 +287,21 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
   let active = false
   let footerTop = 2
   let lastText = ''
+  let frame = ''
+  let timer: ReturnType<typeof setInterval> | undefined
+
+  // 面板自己的控制序列直接写入原始流。暂停、退出时解除日志保护。
+  let writePanel: FooterOutput['write']
+  const restoreWrites: Array<() => void> = []
+  const stderr = stdout === process.stdout && process.stderr.isTTY
+    ? process.stderr
+    : undefined
+  const bytesWritten = (): number => (stdout.bytesWritten ?? 0) + (stderr?.bytesWritten ?? 0)
+  let lastBytes = 0
 
   const write = (text: string): void => {
-    stdout.write(text)
+    writePanel(text)
+    lastBytes = bytesWritten()
   }
 
   // Windows 下 TTY 的 stdout.write 是异步的，进程被 Ctrl+C 终止或触发 exit 时可能来不及刷出；
@@ -240,51 +316,75 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
         // 自定义输出流可能没有可写的 fd，退回普通流写入。
       }
     }
-    stdout.write(text)
+    writePanel(text)
+  }
+
+  // 对于绕过 write 的输出，先恢复全屏滚动范围，从实际光标位置向下移动。
+  // 只有日志已进入面板时才会越过屏幕末行并滚动，短日志不会推走旧面板。
+  function reserveSpace(lines: number): string {
+    return `${ESC}7${ESC}[r${ESC}8${`${ESC}D`.repeat(lines)}`
   }
 
   function clearRegion(immediate = false): void {
     if (!active)
       return
     active = false
+    for (const restore of restoreWrites.splice(0))
+      restore()
     lastText = ''
     // CSI r 会把光标移到左上角，因此先恢复滚动范围，再定位并擦除面板。
     // 调整窗口时保留日志位置；退出时让 shell 从腾出的第一行开始写入。
-    const erase = `${ESC}[r${ESC}[${footerTop};1H${ESC}[J`
+    const top = Math.max(1, Math.min(footerTop, (stdout.rows ?? rows) - height + 1))
+    const erase = `${ESC}[r${ESC}[${top};1H${ESC}[J`
+    const reserve = bytesWritten() !== lastBytes
+      ? reserveSpace((stdout.rows ?? rows) - top + 1)
+      : ''
     const sequence = running
-      ? `${ESC}7${erase}${ESC}8`
-      : `${erase}${ESC}[?25h`
+      ? `${reserve || `${ESC}7`}${erase}${ESC}8`
+      : `${reserve}${erase}${ESC}[?25h`
     if (immediate)
       writeImmediate(sequence)
     else
       write(sequence)
   }
 
-  function draw(force = false): void {
+  function repaint(): void {
+    // 设置滚动区会复位光标。恢复日志列后重新定位到日志末行，即使原光标已落入面板也能恢复。
+    const bottom = footerTop - 1
+    write(`${reserveSpace(height)}${ESC}[1;${bottom}r${frame}${ESC}8${ESC}[${bottom}d`)
+  }
+
+  function draw(initial = false): void {
     if (!active)
       return
-    const lines = options.render(columns, color).slice(0, height)
+    const lines = options.render(columns - 1, color).slice(0, height)
     while (lines.length < height)
       lines.push('')
     const text = lines.join('\n')
-    if (!force && text === lastText)
+    if (!initial && text === lastText)
       return
     lastText = text
-    let output = `${ESC}7`
+    frame = ''
     for (let index = 0; index < height; index += 1)
-      output += `${ESC}[${footerTop + index};1H${ESC}[2K${lines[index] ?? ''}`
-    output += `${ESC}8`
-    write(output)
+      frame += `${ESC}[${footerTop + index};1H${ESC}[2K${lines[index] ?? ''}`
+    if (initial) {
+      const bottom = footerTop - 1
+      write(`${ESC}[1;${bottom}r${ESC}[${bottom};1H${ESC}7${frame}${ESC}8`)
+    }
+    else {
+      repaint()
+    }
   }
 
   function applyRegion(): void {
-    // 滚动区域只覆盖日志区（1..rows-5），状态栏占用最后 5 行，日志滚动不会覆盖状态栏首行。
-    const bottom = Math.max(1, rows - height)
-    footerTop = bottom + 1
+    if (rows < height + MIN_ROWS_MARGIN || columns < MIN_COLUMNS)
+      return
+    footerTop = rows - height + 1
     active = true
-    lastText = ''
-    write(`${ESC}[1;${bottom}r`)
-    write(`${ESC}[${bottom};1H`)
+    writePanel = stdout.write.bind(stdout)
+    restoreWrites.push(guardScrollRegion(stdout, rows))
+    if (stderr)
+      restoreWrites.push(guardScrollRegion(stderr, rows))
     draw(true)
   }
 
@@ -295,8 +395,18 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
       clearRegion()
     rows = stdout.rows ?? rows
     columns = stdout.columns ?? columns
-    if (rows >= height + MIN_ROWS_MARGIN)
-      applyRegion()
+    applyRegion()
+  }
+
+  // Windows 控制台的输入回显可能把光标推进面板。先回到日志区，再让 Vite 输出快捷键结果。
+  const stdin = process.platform === 'win32' && stdout === process.stdout && process.stdin.isTTY
+    ? process.stdin
+    : undefined
+  function onInput(chunk: string | Uint8Array): void {
+    if (active && /[\r\n]/.test(String(chunk))) {
+      const bottom = footerTop - 1
+      write(`${ESC}[1;${bottom}r${ESC}[${bottom};1H\n${ESC}7${frame}${ESC}8`)
+    }
   }
 
   function start(): void {
@@ -306,14 +416,29 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
     rows = stdout.rows ?? rows
     columns = stdout.columns ?? columns
     stdout.on?.('resize', onResize)
-    if (rows >= height + MIN_ROWS_MARGIN)
-      applyRegion()
+    stdin?.prependListener('data', onInput)
+    applyRegion()
+    if (stdout.bytesWritten !== undefined) {
+      timer = setInterval(() => {
+        // Windows 下未读取 stdin 时可能收不到 resize，getWindowSize() 也只返回缓存值。
+        // Node 的可选刷新方法会更新 rows/columns 并在尺寸确实变化时触发 resize。
+        if (process.platform === 'win32' && stdout === process.stdout && !process.stdout.destroyed)
+          (stdout as FooterOutput & { _refreshSize?: () => void })._refreshSize?.()
+        if ((stdout.rows ?? rows) !== rows || (stdout.columns ?? columns) !== columns)
+          onResize()
+        else if (active && bytesWritten() !== lastBytes)
+          repaint()
+      }, 200)
+      timer.unref()
+    }
   }
 
   function stop(immediate = false): void {
     if (!running)
       return
     running = false
+    clearInterval(timer)
+    stdin?.off('data', onInput)
     stdout.off?.('resize', onResize)
     clearRegion(immediate)
   }
@@ -321,11 +446,6 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
   function refresh(): void {
     if (!running)
       return
-    if (!active) {
-      if (rows >= height + MIN_ROWS_MARGIN)
-        applyRegion()
-      return
-    }
     draw()
   }
 
@@ -334,5 +454,6 @@ export function createTerminalFooter(options: TerminalFooterOptions): TerminalFo
     stop,
     refresh,
     isActive: () => active,
+    showsUrl: url => active && stripAnsi(lastText.split('\n')[1] ?? '').split(' ').includes(url),
   }
 }
