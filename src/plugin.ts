@@ -183,9 +183,10 @@ function replaceStartupOutput(logger: Logger, isActive: () => boolean, showsUrl:
   const info: Logger['info'] = (message, options) => {
     const line = stripVTControlCharacters(message).trim()
     const banner = /^VITE v\S+(?:\s+\S+)?(?:\s+ready in \d+ ms)?$/.test(line)
-    const address = /^➜\s+(?:Local|Network):\s+(?:(https?:\/\/\S+)(?:\s+(?:\S.*)?)?|use --host to expose)$/.exec(line)
+    const address = /^➜\s+(?:Local|Network):\s+(?:(https?:\/\/\S+)|use --host to expose$)/.exec(line)
     const hint = /^➜\s+press h(?: \+ enter)? to show help$/.test(line)
-    if ((address || hint) && !restoring) {
+    // 同地址重启不一定打印地址。此时下一次 printUrls() 可能已经是手动查询。
+    if ((address || hint || line === 'server restarted.') && !restoring) {
       restoring = true
       queueMicrotask(restore)
     }
@@ -423,6 +424,7 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
         footer.refresh()
     }
 
+    let restoreStartupOutput: (() => void) | undefined
     const onListening = (): void => {
       if (disposed)
         return
@@ -434,6 +436,9 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
           if (disposed)
             return
           refreshUrls()
+          // 没有启动日志的程序化调用也必须结束过滤，避免长期接管 logger。
+          if (server.resolvedUrls || delay === URL_SYNC_DELAYS.at(-1))
+            restoreStartupOutput?.()
         }, delay)
         timer.unref?.()
         timerHandles.push(timer)
@@ -520,12 +525,13 @@ export function devServerFooter(options: DevServerFooterOptions = {}): Plugin {
     if (!isPreview)
       devController = controller
     footer.start()
-    if (options.replaceViteOutput && server.config.logger) {
-      cleanupCallbacks.push(replaceStartupOutput(server.config.logger, footer.isActive, (url) => {
+    if (options.replaceViteOutput && server.config.logger && httpServer) {
+      restoreStartupOutput = replaceStartupOutput(server.config.logger, footer.isActive, (url) => {
         // CLI 可能先于延迟同步定时器打印地址，先按实际监听结果更新面板。
         refreshUrls()
         return footer.showsUrl(normalizeUrl(url))
-      }))
+      })
+      cleanupCallbacks.push(restoreStartupOutput)
     }
     if (httpServer?.listening)
       onListening()

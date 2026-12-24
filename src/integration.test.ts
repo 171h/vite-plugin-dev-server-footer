@@ -66,6 +66,34 @@ describe('真实 Vite 集成', () => {
     expect(info).toHaveBeenCalledWith(expect.stringContaining('Local'))
   })
 
+  it('没有启动地址输出也会还原 logger，同端口重启后首次查询立即打印地址', async () => {
+    const fixture = createViteFixture()
+    cleanups.push(fixture.cleanup)
+    const logger = createLogger('silent')
+    const info = vi.fn()
+    logger.info = info
+    const stdout = new FakeFooterOutput()
+    const server = await createServer({
+      root: fixture.root,
+      configFile: false,
+      customLogger: logger,
+      plugins: [
+        devServerFooter({ stdout, enabled: true, replaceViteOutput: true }),
+      ],
+      server: { host: '127.0.0.1', port: 0 },
+    })
+    cleanups.push(() => server.close())
+    await server.listen()
+    await vi.waitFor(() => expect(logger.info).toBe(info))
+    const url = server.resolvedUrls?.local[0]
+    expect(url).toBeTruthy()
+    await server.restart()
+    expect(server.resolvedUrls?.local).toContain(url)
+    info.mockClear()
+    server.printUrls()
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('Local'))
+  })
+
   it('开发服务器底部显示实际地址、HMR 就绪与源码更新记录，关闭时恢复滚动区域', async () => {
     const fixture = createViteFixture()
     const stdout = new FakeFooterOutput({ rows: 30, columns: 120 })
